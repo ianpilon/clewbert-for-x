@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mindmap</title>
+  <title>FeedCheck</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
     body {
-      width: 248px;
+      width: 260px;
       background: #08080a;
       color: #c8c8cc;
       font-family: system-ui, -apple-system, sans-serif;
@@ -17,7 +17,7 @@
 
     .hdr {
       padding: 12px 14px 10px;
-      border-bottom: 1px solid rgba(255, 80, 0, 0.12);
+      border-bottom: 1px solid rgba(0, 191, 165, 0.15);
       display: flex;
       align-items: baseline;
       justify-content: space-between;
@@ -33,7 +33,7 @@
 
     .hdr .ver {
       font-size: 10px;
-      color: rgba(255, 80, 0, 0.75);
+      color: rgba(0, 191, 165, 0.75);
       font-variant-numeric: tabular-nums;
     }
 
@@ -92,58 +92,71 @@
     }
 
     .toggle input:checked + .toggle-slider {
-      background: rgba(255, 80, 0, 0.22);
-      border-color: rgba(255, 80, 0, 0.45);
+      background: rgba(0, 191, 165, 0.22);
+      border-color: rgba(0, 191, 165, 0.45);
     }
 
     .toggle input:checked + .toggle-slider::before {
       transform: translateX(14px);
-      background: #ff5014;
+      background: #00bfa5;
     }
 
-    .slider-row {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
+    /* Session stats */
+    .session {
+      margin-top: 4px;
+      padding: 8px 0 4px;
+      border-top: 1px solid rgba(255, 255, 255, 0.04);
     }
 
-    .slider-top {
+    .session-title {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: rgba(0, 191, 165, 0.65);
+      margin-bottom: 6px;
+    }
+
+    .stat-row {
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      padding: 2px 0;
     }
 
-    .slider-top span:first-child {
-      color: rgba(220, 220, 225, 0.85);
+    .stat-label {
       font-size: 11px;
+      color: rgba(180, 180, 185, 0.7);
     }
 
-    .slider-val {
+    .stat-value {
       font-size: 11px;
-      color: rgba(255, 80, 0, 0.85);
+      font-weight: 500;
+      color: rgba(235, 235, 240, 0.9);
       font-variant-numeric: tabular-nums;
     }
 
-    input[type="range"] {
-      -webkit-appearance: none;
-      appearance: none;
+    .reset-btn {
+      margin-top: 8px;
       width: 100%;
-      height: 3px;
-      background: #141418;
-      border-radius: 2px;
-      outline: none;
-    }
-
-    input[type="range"]::-webkit-slider-thumb {
-      -webkit-appearance: none;
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: #ff5014;
+      padding: 6px 0;
+      background: rgba(255, 23, 68, 0.08);
+      border: 1px solid rgba(255, 23, 68, 0.25);
+      border-radius: 4px;
+      color: rgba(255, 23, 68, 0.8);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
       cursor: pointer;
-      border: 2px solid #08080a;
+      transition: background 0.15s, border-color 0.15s;
     }
 
+    .reset-btn:hover {
+      background: rgba(255, 23, 68, 0.15);
+      border-color: rgba(255, 23, 68, 0.45);
+    }
+
+    /* Overrides */
     details.advanced {
       margin-top: 2px;
     }
@@ -152,7 +165,7 @@
       list-style: none;
       cursor: pointer;
       font-size: 10px;
-      color: rgba(255, 80, 0, 0.55);
+      color: rgba(0, 191, 165, 0.55);
       letter-spacing: 0.04em;
       text-transform: uppercase;
       padding: 4px 0;
@@ -198,7 +211,7 @@
     }
 
     .text-input:focus {
-      border-color: rgba(255, 80, 0, 0.35);
+      border-color: rgba(0, 191, 165, 0.35);
     }
 
     .text-input::placeholder {
@@ -222,8 +235,8 @@
     }
 
     .dot.on {
-      background: #ff5014;
-      box-shadow: 0 0 8px rgba(255, 80, 0, 0.45);
+      background: #00bfa5;
+      box-shadow: 0 0 8px rgba(0, 191, 165, 0.45);
     }
 
     .dot.off {
@@ -231,8 +244,8 @@
     }
 
     .dot.warn {
-      background: #d97706;
-      box-shadow: 0 0 6px rgba(217, 119, 6, 0.35);
+      background: #ffab00;
+      box-shadow: 0 0 6px rgba(255, 171, 0, 0.35);
     }
 
     .foot span {
@@ -243,8 +256,8 @@
 </head>
 <body>
   <header class="hdr">
-    <h1>Mindmap</h1>
-    <span class="ver">v1.0.0</span>
+    <h1>FeedCheck</h1>
+    <span class="ver">v2.0.0</span>
   </header>
 
   <main class="main">
@@ -263,12 +276,25 @@
       </label>
     </div>
 
-    <div class="slider-row">
-      <div class="slider-top">
-        <span>Threshold</span>
-        <span class="slider-val" id="thresholdValue">0%</span>
+    <div class="session" id="sessionSection">
+      <div class="session-title">Session</div>
+      <div class="stat-row">
+        <span class="stat-label">Tweets</span>
+        <span class="stat-value" id="statTweets">0</span>
       </div>
-      <input type="range" id="threshold" min="0" max="100" value="0">
+      <div class="stat-row">
+        <span class="stat-label">Doom score</span>
+        <span class="stat-value" id="statDoom">0/100</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-label">Time well spent</span>
+        <span class="stat-value" id="statValue">—</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-label">Viewpoint diversity</span>
+        <span class="stat-value" id="statEcho">—</span>
+      </div>
+      <button class="reset-btn" id="resetBtn">Reset Session</button>
     </div>
 
     <details class="advanced">
@@ -276,7 +302,7 @@
       <div class="adv-body">
         <div>
           <label for="apiEndpoint">Backend URL</label>
-          <input type="text" class="text-input" id="apiEndpoint" placeholder="…--app.modal.run" spellcheck="false">
+          <input type="text" class="text-input" id="apiEndpoint" placeholder="https://your-api.modal.run" spellcheck="false">
         </div>
         <div>
           <label for="apiKey">Claude key</label>

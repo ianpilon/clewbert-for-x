@@ -1,8 +1,8 @@
 """
-Mindmap Backend — FastAPI server for brain activation prediction.
+FeedCheck Backend — FastAPI server for tweet wellness analysis.
 
-MVP mode: Uses Claude to simulate brain region predictions.
-Production mode: Swap in TRIBE v2 pipeline (see tribe_runner.py).
+Analyzes tweets for stress level, value breakdown, viewpoint classification,
+time cost, and verdict. Uses Claude when available, falls back to heuristic.
 """
 
 import hashlib
@@ -10,7 +10,6 @@ import json
 import logging
 import os
 import re
-import threading
 from contextlib import asynccontextmanager
 from typing import Any, Optional
 
@@ -25,31 +24,12 @@ from heuristic import predict_heuristic
 logger = logging.getLogger(__name__)
 
 
-def _preload_tribe_background() -> None:
-    """Load TRIBE weights once when the container starts so /predict skips model init."""
-    if os.environ.get("MINDMAP_SKIP_TRIBE_PRELOAD", "").lower() in ("1", "true", "yes"):
-        logger.info("TRIBE startup preload disabled (MINDMAP_SKIP_TRIBE_PRELOAD)")
-        return
-
-    def _run() -> None:
-        try:
-            from tribe_runner import get_tribe_model
-
-            get_tribe_model()
-            logger.info("TRIBE model preloaded at startup")
-        except Exception as e:
-            logger.warning("TRIBE preload failed; first /predict will load lazily: %s", e)
-
-    threading.Thread(target=_run, daemon=True, name="mindmap-tribe-preload").start()
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    _preload_tribe_background()
     yield
 
 
-app = FastAPI(title="Mindmap API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="FeedCheck API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -61,7 +41,6 @@ app.add_middleware(
 cache = ActivationCache()
 claude_client: Optional[anthropic.Anthropic] = None
 
-# Tried in order until one succeeds. Set ANTHROPIC_MODEL to pin a single model (tried first).
 _MODEL_CHAIN_DEFAULT = [
     "claude-3-5-haiku-20241022",
     "claude-3-5-sonnet-20241022",
@@ -71,7 +50,6 @@ _MODEL_CHAIN_DEFAULT = [
 
 
 def _sanitize_api_key(raw: Optional[str]) -> str:
-    """Modal/CLI secrets often include trailing newlines or quotes."""
     if not raw:
         return ""
     k = raw.strip()
@@ -82,7 +60,6 @@ def _sanitize_api_key(raw: Optional[str]) -> str:
 
 
 def _discover_model_ids(client: anthropic.Anthropic) -> list[str]:
-    """Use Anthropic's model list so we only try IDs your key actually has."""
     try:
         page = client.models.list(limit=100)
         ids: list[str] = []
@@ -105,9 +82,6 @@ def _discover_model_ids(client: anthropic.Anthropic) -> list[str]:
         if ids:
             logger.info("Discovered %s Claude model(s) for this key", len(ids))
         return ids
-    except anthropic.APIStatusError as e:
-        logger.warning("models.list failed HTTP %s: %s", e.status_code, e.message)
-        return []
     except Exception as e:
         logger.warning("models.list failed: %s", e)
         return []
@@ -131,18 +105,22 @@ def _model_candidates(client: anthropic.Anthropic) -> list[str]:
             seen.add(m)
     return out
 
-# __TWEET_BODY__ replaced with json.dumps(tweet) so braces in tweets cannot break the prompt.
-CLAUDE_PROMPT_TEMPLATE = """You are a neuroscience prediction engine. Analyze this tweet and predict which brain regions would activate most strongly when reading it. Return ONLY valid JSON, no other text.
+
+CLAUDE_PROMPT_TEMPLATE = """You are a social media wellness analysis engine. Analyze this tweet and assess its impact on the reader's wellbeing. Return ONLY valid JSON, no other text.
 
 Format:
-{"regions":[{"name":"REGION_NAME","activation":0.XX,"function":"brief function description"}],"interpretation":"One sentence, max 20 words, explaining what this activation pattern means for emotional/cognitive response. Be specific and slightly unsettling — expose manipulation."}
+{"value":{"learning":0.XX,"entertainment":0.XX,"connection":0.XX,"waste":0.XX},"stress":0.XX,"viewpoints":["bucket1","bucket2"],"time_cost_seconds":N,"verdict":"One sentence, max 15 words"}
 
 Rules:
-- Return exactly 3 regions
-- activation values between 0.20 and 0.95
-- Use real neuroscience region names (e.g. Amygdala, Anterior Cingulate Cortex, Broca's Area, Visual Cortex, Prefrontal Cortex, Insula, Temporal Pole, Fusiform Gyrus, Precuneus, Wernicke's Area, Orbitofrontal Cortex, Dorsolateral PFC, Ventromedial PFC, Superior Temporal Sulcus, Motor Cortex)
-- function: 2-4 words describing what the region does
-- interpretation must be unsettling/revealing about the tweet's psychological effect
+- value: four floats 0.0-1.0 representing how much of each the tweet delivers. They don't need to sum to 1.
+  - learning: genuine information, insight, education
+  - entertainment: humor, art, creativity, genuine amusement
+  - connection: empathy, community, shared experience, support
+  - waste: engagement bait, empty provocation, rage farming, hollow takes
+- stress: 0.0 (calm) to 1.0 (fight-or-flight). High for outrage bait, fear, shaming, pressure tactics.
+- viewpoints: 1-3 from ONLY these buckets: tech optimism, tech skepticism, political left, political right, finance/crypto, health mainstream, health alternative, culture progressive, culture traditional, science/academic, sports/entertainment, personal/lifestyle
+- time_cost_seconds: estimated reading time (word count / 3.5, minimum 3)
+- verdict: pithy one-liner about the tweet's value-for-time. Be honest and direct. Examples: "12 seconds of manufactured outrage", "Worth the read — actual data", "Engagement bait dressed as wisdom"
 
 Tweet:
 __TWEET_BODY__"""
@@ -152,27 +130,47 @@ class PredictRequest(BaseModel):
     tweet_text: str
 
 
-class RegionResult(BaseModel):
-    name: str
-    activation: float
-    function: str
+class ValueBreakdown(BaseModel):
+    learning: float
+    entertainment: float
+    connection: float
+    waste: float
 
-    @field_validator("activation", mode="before")
+    @field_validator("learning", "entertainment", "connection", "waste", mode="before")
     @classmethod
-    def coerce_activation(cls, v: Any) -> float:
+    def coerce_float(cls, v: Any) -> float:
         if v is None:
-            return 0.5
-        if isinstance(v, (int, float)):
-            return float(v)
+            return 0.0
         try:
-            return float(str(v).strip())
-        except ValueError:
-            return 0.5
+            return max(0.0, min(1.0, float(v)))
+        except (TypeError, ValueError):
+            return 0.0
 
 
 class PredictResponse(BaseModel):
-    regions: list[RegionResult]
-    interpretation: str
+    value: ValueBreakdown
+    stress: float
+    viewpoints: list[str]
+    time_cost_seconds: int
+    verdict: str
+
+    @field_validator("stress", mode="before")
+    @classmethod
+    def coerce_stress(cls, v: Any) -> float:
+        if v is None:
+            return 0.5
+        try:
+            return max(0.0, min(1.0, float(v)))
+        except (TypeError, ValueError):
+            return 0.5
+
+    @field_validator("time_cost_seconds", mode="before")
+    @classmethod
+    def coerce_time(cls, v: Any) -> int:
+        try:
+            return max(3, int(v))
+        except (TypeError, ValueError):
+            return 5
 
 
 def get_claude_client() -> anthropic.Anthropic:
@@ -193,7 +191,6 @@ def hash_text(text: str) -> str:
 
 
 def extract_text_from_message(response: Any) -> str:
-    """Collect all `text` blocks (skip thinking / tool blocks)."""
     parts: list[str] = []
     for block in response.content:
         btype = getattr(block, "type", None)
@@ -202,19 +199,11 @@ def extract_text_from_message(response: Any) -> str:
     text = "".join(parts).strip()
     if text:
         return text
-    # Fallback: first block with .text
     if response.content:
         first = response.content[0]
         if hasattr(first, "text"):
             return (first.text or "").strip()
-    logger.error(
-        "Claude returned no text blocks; types=%s",
-        [getattr(b, "type", type(b).__name__) for b in response.content],
-    )
-    raise HTTPException(
-        status_code=502,
-        detail="Claude response contained no text output",
-    )
+    raise HTTPException(status_code=502, detail="Claude response contained no text output")
 
 
 def parse_prediction_json(raw_text: str) -> dict:
@@ -229,46 +218,61 @@ def parse_prediction_json(raw_text: str) -> dict:
     return json.loads(s[start : end + 1])
 
 
+VALID_VIEWPOINTS = {
+    "tech optimism", "tech skepticism", "political left", "political right",
+    "finance/crypto", "health mainstream", "health alternative",
+    "culture progressive", "culture traditional", "science/academic",
+    "sports/entertainment", "personal/lifestyle",
+}
+
+
 def normalize_prediction(data: dict) -> dict:
-    raw_regions = data.get("regions")
-    if not isinstance(raw_regions, list):
-        raw_regions = []
-
-    regions: list[dict] = []
-    for r in raw_regions:
-        if not isinstance(r, dict):
-            continue
+    # Value
+    raw_value = data.get("value", {})
+    if not isinstance(raw_value, dict):
+        raw_value = {}
+    value = {}
+    for k in ("learning", "entertainment", "connection", "waste"):
         try:
-            act = float(r.get("activation", 0.5))
+            value[k] = max(0.0, min(1.0, float(raw_value.get(k, 0.0))))
         except (TypeError, ValueError):
-            act = 0.5
-        act = max(0.0, min(1.0, act))
-        regions.append(
-            {
-                "name": str(r.get("name", "Association cortex"))[:160],
-                "activation": act,
-                "function": str(r.get("function", "information processing"))[:240],
-            }
-        )
+            value[k] = 0.0
 
-    while len(regions) < 3:
-        regions.append(
-            {
-                "name": "Prefrontal cortex",
-                "activation": 0.35,
-                "function": "executive control",
-            }
-        )
+    # Stress
+    try:
+        stress = max(0.0, min(1.0, float(data.get("stress", 0.5))))
+    except (TypeError, ValueError):
+        stress = 0.5
 
-    interp = data.get("interpretation", "")
-    if not isinstance(interp, str):
-        interp = str(interp)
+    # Viewpoints
+    raw_vp = data.get("viewpoints", [])
+    if not isinstance(raw_vp, list):
+        raw_vp = []
+    viewpoints = [str(v).lower().strip() for v in raw_vp if str(v).lower().strip() in VALID_VIEWPOINTS]
+    if not viewpoints:
+        viewpoints = ["personal/lifestyle"]
 
-    return {"regions": regions[:3], "interpretation": interp.strip()[:600]}
+    # Time cost
+    try:
+        time_cost = max(3, int(data.get("time_cost_seconds", 5)))
+    except (TypeError, ValueError):
+        time_cost = 5
+
+    # Verdict
+    verdict = str(data.get("verdict", "")).strip()[:200]
+    if not verdict:
+        verdict = f"{time_cost}s — mixed signals"
+
+    return {
+        "value": value,
+        "stress": round(stress, 2),
+        "viewpoints": viewpoints[:3],
+        "time_cost_seconds": time_cost,
+        "verdict": verdict,
+    }
 
 
 def _try_claude(text: str, cache_key: str) -> Optional[dict]:
-    """Attempt Claude prediction. Returns normalized dict or None on failure."""
     try:
         client = get_claude_client()
     except HTTPException:
@@ -283,7 +287,7 @@ def _try_claude(text: str, cache_key: str) -> Optional[dict]:
     def _create(model_id: str):
         return client.messages.create(
             model=model_id,
-            max_tokens=1024,
+            max_tokens=512,
             messages=[
                 {
                     "role": "user",
@@ -301,11 +305,8 @@ def _try_claude(text: str, cache_key: str) -> Optional[dict]:
             break
         except anthropic.APIStatusError as e:
             if e.status_code in (400, 401, 403, 404, 429):
-                logger.warning(
-                    "Anthropic %s for model=%s: %s",
-                    e.status_code, model_id,
-                    getattr(e, "message", str(e))[:200],
-                )
+                logger.warning("Anthropic %s for model=%s: %s", e.status_code, model_id,
+                               getattr(e, "message", str(e))[:200])
                 continue
             logger.exception("Anthropic API error %s", e.status_code)
             return None
@@ -329,32 +330,6 @@ def _try_claude(text: str, cache_key: str) -> Optional[dict]:
         return None
 
 
-def _try_tribe(text: str) -> Optional[dict]:
-    """Run TRIBE v2 + surface atlas. Returns normalized dict or None."""
-    from atlas import surf_destrieux_top_regions
-    from tribe_runner import try_predict_vertex_activations
-
-    verts = try_predict_vertex_activations(text)
-    if verts is None:
-        return None
-    try:
-        regions = surf_destrieux_top_regions(verts, n=3)
-    except Exception as e:
-        logger.warning("Atlas mapping failed: %s", e)
-        return None
-    if not regions:
-        return None
-    r0 = regions[0]["name"]
-    interp = (
-        f"TRIBE v2 predicts the strongest cortical response in {r0} "
-        f"when reading this (average-subject fMRI encoding model)."
-    )
-    return normalize_prediction({
-        "regions": regions,
-        "interpretation": interp,
-    })
-
-
 @app.post("/predict", response_model=PredictResponse)
 async def predict(req: PredictRequest):
     text = req.tweet_text.strip()
@@ -372,15 +347,11 @@ async def predict(req: PredictRequest):
         except Exception:
             pass
 
-    normalized = _try_tribe(text)
-    source = "tribe_v2"
+    normalized = _try_claude(text, cache_key)
+    source = "claude"
 
     if normalized is None:
-        normalized = _try_claude(text, cache_key)
-        source = "claude"
-
-    if normalized is None:
-        logger.info("TRIBE/Claude unavailable — heuristic engine")
+        logger.info("Claude unavailable — heuristic engine")
         normalized = normalize_prediction(predict_heuristic(text))
         source = "heuristic"
 
@@ -392,55 +363,4 @@ async def predict(req: PredictRequest):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": "1.0.0"}
-
-
-@app.get("/debug")
-async def debug():
-    """Diagnostic endpoint — disabled in production unless MINDMAP_ENABLE_DEBUG=1."""
-    if os.environ.get("MINDMAP_ENABLE_DEBUG", "").strip().lower() not in ("1", "true", "yes"):
-        raise HTTPException(status_code=404, detail="Not found")
-
-    results: dict[str, Any] = {"key_prefix": "", "models": [], "test_calls": []}
-
-    api_key = _sanitize_api_key(os.environ.get("ANTHROPIC_API_KEY"))
-    if not api_key:
-        return {"error": "ANTHROPIC_API_KEY env var is empty or missing"}
-
-    results["key_prefix"] = api_key[:12] + "..." + api_key[-4:]
-    results["key_length"] = len(api_key)
-
-    client = anthropic.Anthropic(api_key=api_key)
-
-    try:
-        page = client.models.list(limit=20)
-        results["models"] = [
-            {"id": getattr(m, "id", "?"), "name": getattr(m, "display_name", "?")}
-            for m in page.data
-        ]
-    except Exception as e:
-        results["models_error"] = f"{type(e).__name__}: {e}"
-
-    for model_id in _model_candidates(client)[:4]:
-        entry: dict[str, Any] = {"model": model_id}
-        try:
-            resp = client.messages.create(
-                model=model_id,
-                max_tokens=32,
-                messages=[{"role": "user", "content": [{"type": "text", "text": "Say hi"}]}],
-            )
-            entry["status"] = "ok"
-            entry["response"] = resp.content[0].text if resp.content else "empty"
-        except anthropic.APIStatusError as e:
-            entry["status"] = "error"
-            entry["code"] = e.status_code
-            entry["body"] = str(e.body)[:500] if hasattr(e, "body") else None
-            entry["message"] = str(e.message)[:500]
-        except Exception as e:
-            entry["status"] = "error"
-            entry["message"] = f"{type(e).__name__}: {e}"
-        results["test_calls"].append(entry)
-        if entry.get("status") == "ok":
-            break
-
-    return results
+    return {"status": "ok", "version": "2.0.0", "name": "FeedCheck"}

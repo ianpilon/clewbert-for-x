@@ -1,7 +1,6 @@
 const DEFAULT_SETTINGS = {
   enabled: true,
   autoExpand: false,
-  threshold: 0,
   apiEndpoint: '',
   apiKey: '',
 };
@@ -9,12 +8,15 @@ const DEFAULT_SETTINGS = {
 const els = {
   enabled: document.getElementById('enabled'),
   autoExpand: document.getElementById('autoExpand'),
-  threshold: document.getElementById('threshold'),
-  thresholdValue: document.getElementById('thresholdValue'),
   apiKey: document.getElementById('apiKey'),
   apiEndpoint: document.getElementById('apiEndpoint'),
   statusDot: document.getElementById('statusDot'),
   statusText: document.getElementById('statusText'),
+  resetBtn: document.getElementById('resetBtn'),
+  statTweets: document.getElementById('statTweets'),
+  statDoom: document.getElementById('statDoom'),
+  statValue: document.getElementById('statValue'),
+  statEcho: document.getElementById('statEcho'),
 };
 
 function setStatus(kind, text) {
@@ -27,28 +29,20 @@ function updateStatus(settings, hasBackend) {
     setStatus('off', 'Off');
     return;
   }
-
-  const ok = hasBackend ?? !!(settings.apiEndpoint || settings.apiKey);
-
-  if (ok) {
+  if (hasBackend ?? !!(settings.apiEndpoint || settings.apiKey)) {
     setStatus('on', 'Backend OK');
     return;
   }
-
-  setStatus('warn', 'Configure Overrides');
+  setStatus('on', 'Heuristic mode');
 }
 
 function loadSettings() {
-  chrome.runtime.sendMessage({ type: 'MINDMAP_GET_SETTINGS' }, (response) => {
+  chrome.runtime.sendMessage({ type: 'FEEDCHECK_GET_SETTINGS' }, (response) => {
     const settings = { ...DEFAULT_SETTINGS, ...(response?.data || {}) };
-
     els.enabled.checked = settings.enabled;
     els.autoExpand.checked = settings.autoExpand;
-    els.threshold.value = settings.threshold;
-    els.thresholdValue.textContent = `${settings.threshold}%`;
     els.apiKey.value = settings.apiKey;
     els.apiEndpoint.value = settings.apiEndpoint;
-
     updateStatus(settings, response?.hasBackend);
   });
 }
@@ -57,25 +51,44 @@ function saveSettings() {
   const settings = {
     enabled: els.enabled.checked,
     autoExpand: els.autoExpand.checked,
-    threshold: parseInt(els.threshold.value, 10),
     apiKey: els.apiKey.value.trim(),
     apiEndpoint: els.apiEndpoint.value.trim().replace(/\/$/, ''),
   };
-
-  chrome.storage.sync.set({ mindmap_settings: settings }, () => {
-    chrome.runtime.sendMessage({ type: 'MINDMAP_GET_SETTINGS' }, (r) => {
+  chrome.storage.sync.set({ feedcheck_settings: settings }, () => {
+    chrome.runtime.sendMessage({ type: 'FEEDCHECK_GET_SETTINGS' }, (r) => {
       updateStatus(settings, r?.hasBackend);
     });
   });
 }
 
+function loadSession() {
+  chrome.runtime.sendMessage({ type: 'FEEDCHECK_GET_SESSION' }, (response) => {
+    if (!response || !response.data) return;
+    const d = response.data;
+    els.statTweets.textContent = d.tweetCount || 0;
+    els.statDoom.textContent = `${d.doomScrollScore || 0}/100`;
+    els.statValue.textContent = `${Math.round((d.timeValueRatio || 0) * 100)}%`;
+    const vpCount = (d.viewpointsSeen || []).length;
+    els.statEcho.textContent = `${Math.round((d.echoChamberScore || 0) * 100)}% (${vpCount}/12)`;
+  });
+}
+
+function resetSession() {
+  chrome.runtime.sendMessage({ type: 'FEEDCHECK_RESET_SESSION' }, (response) => {
+    if (response && response.data) {
+      els.statTweets.textContent = 0;
+      els.statDoom.textContent = '0/100';
+      els.statValue.textContent = '—';
+      els.statEcho.textContent = '—';
+    }
+  });
+}
+
 els.enabled.addEventListener('change', saveSettings);
 els.autoExpand.addEventListener('change', saveSettings);
-els.threshold.addEventListener('input', () => {
-  els.thresholdValue.textContent = `${els.threshold.value}%`;
-  saveSettings();
-});
 els.apiKey.addEventListener('change', saveSettings);
 els.apiEndpoint.addEventListener('change', saveSettings);
+els.resetBtn.addEventListener('click', resetSession);
 
 loadSettings();
+loadSession();
