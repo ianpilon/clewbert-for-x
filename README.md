@@ -1,48 +1,36 @@
-# Mindmap — Brain Activation Visualizer for Twitter/X
+# FeedCheck — Personal Wellness Tool for Twitter/X
 
-**Repository:** [github.com/michaelmazilu/mindmap](https://github.com/michaelmazilu/mindmap)
+A Chrome extension that analyzes every tweet in your feed for its real impact on your wellbeing. FeedCheck combines three features into one tool:
 
-A Chrome extension that shows which brain regions are predicted to activate when reading a tweet, rendered as a 3D brain heatmap directly in your Twitter/X feed.
-
-<p align="center">
-  <em>Medical equipment crossed with a hacker tool — exposing how tweets manipulate your brain.</em>
-</p>
+- **Time-Value Analysis** — Is this tweet worth your time? See a breakdown of learning, entertainment, connection, and waste for every post.
+- **Doom-Scroll Tracking** — A cumulative stress meter that fills up as you scroll through high-stress content. Get alerted when your cortisol exposure is spiking.
+- **Echo Chamber Detection** — Tracks the diversity of viewpoints in your feed across 12 categories. Flags when you're stuck in an information bubble.
 
 ---
 
-## How It Works (End-to-End)
+## How It Works
 
-### Extension → prediction source
+FeedCheck injects a wellness analysis widget below every tweet in your feed. Each tweet gets:
 
-1. **Content script** finds root tweets (replies are skipped), injects a **Mindmap** control under the action bar, and loads a **Three.js** brain when you expand the panel.
-2. **Background service worker** receives `MINDMAP_PREDICT`, then chooses a source in this order:
-   - **Hosted backend** — if `extension/background/config.local.js` defines `MINDMAP_HOSTED_ENDPOINT` *or* the popup **Overrides** field has a custom API URL (Modal URLs ending in `.modal.run`).
-   - **Claude API** — if no hosted URL is set but an **API key** is saved in the popup.
-   - **Local heuristic** — keyword-based regions + interpretation, no network (also used if the backend request fails).
-3. The worker **caches** results in memory, **queues** concurrent requests (max 3 in flight), and applies a **120s timeout** to hosted `POST /predict` calls. On timeout or failure it falls back to the same in-browser heuristic and may prepend a short note to the interpretation.
+- A **verdict** — a pithy one-liner about the tweet's real value ("Boxing drama with emotional twist delivers solid sports entertainment value")
+- A **stress dot** — green/amber/red at a glance
+- **Value bars** — learning, entertainment, connection, waste percentages
+- **Viewpoint pills** — which perspective buckets the tweet falls into
+- **Reading time** estimate
 
-### Hosted backend → model stack
+A **floating session dashboard** in the bottom-right tracks your cumulative session: doom-scroll score, time-value ratio, and echo chamber diversity with arc gauges. Alert banners fire when thresholds are crossed.
 
-When you point the extension at the FastAPI app (`POST /predict` with `{ "tweet_text": "..." }`), the server resolves predictions in this order:
+### Analysis Engine
 
-1. **TRIBE v2** — text → vertex-level encoding predictions → **Destrieux** atlas rollup → top 3 named regions with activations. The stock interpretation names the strongest region and states that TRIBE v2 is an average-subject fMRI encoding model (not a clinical diagnosis).
-2. **Claude** — if TRIBE fails or is unavailable, the server uses Anthropic with a JSON-only prompt (model chain: env `ANTHROPIC_MODEL` first, then discovered models, then built-in fallbacks).
-3. **Heuristic** — `backend/heuristic.py` mirrors the idea of the extension’s lexicon: keyword scoring, seeded “random” activations, three regions + a punchy interpretation.
+FeedCheck uses **Claude** (Anthropic) for semantic analysis of the full tweet context — not keyword matching. Claude understands that "I love you" said before a boxing knockout is sports entertainment, not genuine human connection.
 
-Responses are normalized to exactly **three regions** (`name`, `activation`, `function`) plus **`interpretation`**, then cached (Redis/Upstash when configured, else in-memory).
+The analysis chain:
 
-### What you see in the panel
+1. **Custom backend** — if you self-host the FastAPI server (`POST /predict`)
+2. **Claude API direct** — if an API key is configured in the popup (calls `api.anthropic.com` directly from the extension with model fallback chain)
+3. **Local heuristic** — keyword-based fallback for fully offline use (no API needed)
 
-| UI | Logic |
-|----|--------|
-| **3D brain heatmap** | Vertex colors blend toward red/orange/yellow by predicted activation; unknown API labels still map to plausible cortical locations via keyword rules + stable hash fallback (`brain-widget.js`). |
-| **Mouse orbit + zoom** | **Drag** on the canvas orbits the camera around the brain; **scroll wheel** zooms (distance clamped). Slow automatic spin pauses while dragging. Tooltip: “Drag to orbit · scroll to zoom”. |
-| **Top 3 regions** | Bars sorted by activation; **hover** highlights the matching blob on the brain. |
-| **Likely felt emotion** | **Not** raw TRIBE output. The line prefers **tweet-text heuristics** (outrage, fear, hustle/dopamine, inadequacy bait, money cues, nostalgia, etc.). If nothing matches, it falls back to **region-name heuristics** (e.g. temporal Destrieux labels → *absorbed attention to language*, not “curiosity”). |
-| **Ragebait detected** | Shown when **manipulative copy** is detected in the tweet text *or* when limbic/outrage-related **region or interpretation** strings match. Large, high-contrast styling. TRIBE often highlights **language cortex** for text-heavy posts, so text-based rules are required for this signal. |
-| **Interpretation** | Quoted string from the API or heuristic (timeout path may include a server-timeout prefix). |
-
-**Robustness:** WebGL/widget construction is wrapped so a GPU failure still allows predictions to render in the text UI. The brain is **disposed** when the panel collapses to reduce “too many WebGL contexts” on long timelines. **Extension context invalidated** after reload is handled with safe messaging and storage listeners.
+Results are cached in memory (500 entries, FIFO eviction). Session state persists via `chrome.storage.session` (survives service worker hibernation, clears on browser close).
 
 ---
 
@@ -51,110 +39,113 @@ Responses are normalized to exactly **three regions** (`name`, `activation`, `fu
 ### 1. Install the Extension
 
 ```bash
-git clone https://github.com/michaelmazilu/mindmap.git && cd mindmap
+git clone https://github.com/ianpilon/inline-x-post-analysis-chrome-extention.git
+cd inline-x-post-analysis-chrome-extention
 # No build step — vanilla JS
 ```
 
 1. Open `chrome://extensions` → enable **Developer mode**
-2. **Load unpacked** → select the `mindmap/extension` folder
+2. **Load unpacked** → select the `extension` folder
 3. Open [x.com](https://x.com)
 
-### 2. Configure the backend URL (recommended)
+### 2. Add your Claude API key (recommended)
 
-Do **not** commit secrets. Copy the example config (gitignored file):
+Click the FeedCheck extension icon → **Overrides** → paste your Anthropic API key (`sk-ant-...`). This enables full semantic analysis via Claude.
 
-```bash
-cp extension/background/config.example.js extension/background/config.local.js
-```
+Without a key, FeedCheck falls back to the built-in heuristic engine (instant, offline, but keyword-based).
 
-Set `self.MINDMAP_HOSTED_ENDPOINT` to your **`https://….modal.run`** URL (from `modal deploy`, not the `modal.com/apps/...` dashboard link). The service worker loads `config.local.js` via `importScripts` before handling requests.
-
-Alternatively, set the same URL under **Overrides** in the extension popup.
-
-### 3. Optional: Claude-only mode
-
-Leave the hosted endpoint empty and paste an **Anthropic API key** in the popup. The worker calls `https://api.anthropic.com/v1/messages` directly with the same style of JSON region prediction.
-
-### 4. Optional: Heuristic-only mode
-
-No URL and no key → predictions use the **built-in lexicon** in `service-worker.js` (instant, offline).
-
-### 5. Self-host / Modal backend
+### 3. Optional: Self-host the backend
 
 ```bash
 cd backend
 pip install -r requirements.txt
-
-export ANTHROPIC_API_KEY=sk-ant-...   # optional Claude fallback
-# Optional: ANTHROPIC_MODEL=<model id> pins the first model tried
-# Optional: UPSTASH_REDIS_URL + UPSTASH_REDIS_TOKEN for shared cache
-
+export ANTHROPIC_API_KEY=sk-ant-...
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-**Modal:** see `modal_app.py`. Typical secret `mindmap-secrets` includes **`HF_TOKEN`** (TRIBE / LLaMA access) and optionally **`ANTHROPIC_API_KEY`**. Env knobs:
-
-| Variable | Purpose |
-|----------|---------|
-| `MINDMAP_SKIP_TRIBE_PRELOAD` | Set to `1` / `true` to skip background TRIBE load at startup |
-| `MINDMAP_ENABLE_DEBUG` | Set to `1` / `true` to enable `GET /debug` (Anthropic key/model smoke tests) |
-| `MINDMAP_MODAL_MIN_CONTAINERS` | Modal `min_containers` (default `0`; `1` keeps GPU warm) |
+Set the backend URL in the popup Overrides or in `config.local.js`.
 
 ---
 
-## Architecture Diagram
+## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│ X / Twitter DOM                                                  │
-│   content.js  →  MindmapBrainWidget (Three.js) + bars + emotion  │
-└───────────────────────────┬─────────────────────────────────────┘
-                            │ chrome.runtime.sendMessage
-┌───────────────────────────▼─────────────────────────────────────┐
-│ service-worker.js                                                │
-│   Hosted fetch (120s timeout) → Claude direct → predictHeuristic │
-│   In-memory cache · request queue (max 3 concurrent)             │
-└───────────────────────────┬─────────────────────────────────────┘
-                            │ HTTPS POST /predict (when configured)
-┌───────────────────────────▼─────────────────────────────────────┐
-│ FastAPI main.py                                                  │
-│   TRIBE v2 → atlas Destrieux top-3 → Claude → heuristic.py       │
-│   cache.py · optional Upstash                                    │
+┌──────────────────────────────────────────────────────────────────┐
+│ X / Twitter DOM                                                   │
+│   content.js → FeedCheckTweetWidget (per-tweet analysis)          │
+│              → FeedCheckSessionWidget (floating dashboard)        │
+└────────────────────────┬─────────────────────────────────────────┘
+                         │ chrome.runtime.sendMessage
+┌────────────────────────▼─────────────────────────────────────────┐
+│ service-worker.js                                                 │
+│   Backend fetch → Claude direct → predictHeuristic                │
+│   Session state (chrome.storage.session) · in-memory cache        │
+└────────────────────────┬─────────────────────────────────────────┘
+                         │ HTTPS POST /predict (when configured)
+┌────────────────────────▼─────────────────────────────────────────┐
+│ FastAPI main.py                                                   │
+│   Claude (model chain) → heuristic.py                             │
+│   cache.py · optional Upstash Redis                               │
 └──────────────────────────────────────────────────────────────────┘
 ```
+
+---
+
+## Data Shape
+
+Every tweet analysis returns:
+
+```json
+{
+  "value": {
+    "learning": 0.25,
+    "entertainment": 0.75,
+    "connection": 0.10,
+    "waste": 0.0
+  },
+  "stress": 0.25,
+  "viewpoints": ["sports/entertainment"],
+  "time_cost_seconds": 15,
+  "verdict": "Boxing drama with emotional twist delivers solid sports entertainment value."
+}
+```
+
+Session state tracks cumulative metrics:
+
+| Metric | Derivation |
+|--------|------------|
+| Doom-scroll score | `(totalStress / tweetCount) * 100` → 0-100 |
+| Time-value ratio | `timeWellSpent / timeSpent` → 0-1 |
+| Echo chamber score | `viewpointsSeen.length / 12` → 0-1 |
 
 ---
 
 ## File Structure
 
 ```
-mindmap/
 ├── extension/
 │   ├── manifest.json
 │   ├── background/
-│   │   ├── service-worker.js       # predict routing, timeout, heuristic, cache
+│   │   ├── service-worker.js       # prediction routing, Claude, heuristic, session state
 │   │   ├── config.example.js       # copy → config.local.js (gitignored)
-│   │   └── config.local.js         # MINDMAP_HOSTED_ENDPOINT (do not commit)
+│   │   └── config.local.js         # FEEDCHECK_HOSTED_ENDPOINT (do not commit)
 │   ├── content/
-│   │   ├── content.js              # tweet injection, emotion/ragebait heuristics
-│   │   ├── brain-widget.js         # Three.js scene, orbit/zoom, activation paint
-│   │   └── content.css
+│   │   ├── content.js              # tweet injection, widget wiring, MutationObserver
+│   │   ├── tweet-widget.js         # per-tweet analysis widget (pure DOM/CSS)
+│   │   ├── session-widget.js       # floating session dashboard with arc gauges
+│   │   └── content.css             # fc-* classes, teal/amber/red palette
 │   ├── popup/
-│   ├── lib/
-│   │   └── three.min.js
+│   │   ├── popup.html              # settings + session stats
+│   │   └── popup.js
 │   └── assets/
 │
 ├── backend/
-│   ├── main.py                     # /predict, /health, gated /debug, lifespan preload
-│   ├── tribe_runner.py             # TRIBE v2 inference
-│   ├── atlas.py                    # Surface → Destrieux region rollup
-│   ├── heuristic.py                # Server-side keyword fallback
-│   ├── cache.py
-│   ├── tts.py                      # Edge TTS (optional / future audio path)
-│   ├── claude_interpreter.py       # Bundled on Modal; optional / future use
-│   ├── modal_app.py
-│   ├── tests/
-│   └── requirements.txt
+│   ├── main.py                     # FastAPI /predict, /health
+│   ├── heuristic.py                # keyword-based fallback engine
+│   ├── cache.py                    # Redis/Upstash or in-memory LRU
+│   ├── modal_app.py                # Modal deployment config
+│   ├── requirements.txt
+│   └── tests/
 │
 └── README.md
 ```
@@ -165,54 +156,47 @@ mindmap/
 
 | Layer | Technology |
 |-------|------------|
-| Extension | Manifest V3, vanilla JS, Three.js |
-| Visualization | Procedural brain mesh, vertex-color heatmap, pointer orbit + wheel zoom |
-| Service worker | Fetch + AbortController, in-memory cache, local heuristic engine |
-| Backend | FastAPI, TRIBE v2, Destrieux atlas, optional Anthropic, heuristic fallback |
-| Hosting | Modal (GPU), optional Upstash Redis |
+| Extension | Chrome Manifest V3, vanilla JS, pure CSS/DOM (no frameworks) |
+| Analysis | Claude (Anthropic) for semantic understanding, keyword heuristic fallback |
+| UI | Per-tweet widget + floating session dashboard with CSS conic-gradient gauges |
+| Session | `chrome.storage.session` (persists across service worker hibernation) |
+| Backend | FastAPI, optional Anthropic, optional Upstash Redis cache |
 
 ---
 
-## Extension Settings (popup)
+## Viewpoint Buckets
 
-| Setting | Description |
-|---------|-------------|
-| Enable / disable | Global Mindmap toggle |
-| Auto-expand | Open brain panels without clicking the trigger |
-| Activation threshold | Slider persisted in storage *(visibility gating in the content script is not wired yet)* |
-| API key | Claude when no hosted URL |
-| Custom endpoint | Overrides default Modal URL from `config.local.js` |
+FeedCheck classifies tweets into 12 viewpoint categories for echo chamber detection:
+
+`tech optimism` · `tech skepticism` · `political left` · `political right` · `finance/crypto` · `health mainstream` · `health alternative` · `culture progressive` · `culture traditional` · `science/academic` · `sports/entertainment` · `personal/lifestyle`
+
+---
+
+## Alert Thresholds
+
+| Alert | Trigger |
+|-------|---------|
+| Stress | Doom-scroll score > 60 after 5+ tweets |
+| Echo chamber | Viewpoint diversity < 20% after 15+ tweets |
+| Time waste | Value ratio < 30% after 10+ tweets |
 
 ---
 
 ## Design
 
-Dark background (`#08080a`), clinical precision, warm activation colors.
+Dark background (`#08080a`), wellness-focused color palette:
 
-- **Fonts:** JetBrains Mono (data) + Inter (UI)
-- **Heatmap:** `#8b0000` → `#ff4500` → `#ffdd00`
-- **Brain:** Low-poly icosahedron with gyral deformation; wireframe accent
-
----
-
-## Roadmap
-
-- [x] Chrome extension + Three.js brain
-- [x] Hosted FastAPI + **TRIBE v2** + Destrieux top regions
-- [x] Claude + **server-side heuristic** fallback
-- [x] Extension **local heuristic** + **backend timeout** fallback
-- [x] **Likely felt emotion** + **ragebait** heuristics (tweet text + regions)
-- [x] **Orbit / zoom** brain interaction
-- [x] Region **hover highlight** on brain
-- [x] WebGL **dispose** on collapse; safer reload / invalid-context handling
-- [x] Gated **`/debug`** for production
-- [ ] Apply **activation threshold** to when the widget appears
-- [ ] Real fsaverage mesh (GLTF) aligned to atlas
-- [ ] Redis caching via Upstash in common deploys
-- [ ] Firefox / Safari ports
+- **Teal `#00bfa5`** — positive, good value, low stress
+- **Amber `#ffab00`** — caution, moderate
+- **Red `#ff1744`** — alerts, high stress, waste
+- **Fonts:** Inter (UI) + JetBrains Mono (data)
 
 ---
 
 ## License
 
 MIT
+
+---
+
+<sub>FeedCheck is a remix of [Mindmap](https://github.com/michaelmazilu/mindmap) by Michael Mazilu — a Chrome extension that predicted brain region activations from tweets using Three.js and TRIBE v2. The injection architecture (MutationObserver, service worker routing, 3-tier fallback) was preserved; the analysis layer, UI, and data model were fully replaced.</sub>
