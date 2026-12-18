@@ -131,11 +131,10 @@ function hashText(text) {
 
 // ── Claude direct call ───────────────────────────────────────────────
 
+// Haiku 5.5 is built for short, high-volume sorting like this. Thinking is
+// turned off so the reply stays fast and fits in max_tokens.
 const CLAUDE_MODELS = [
-  'claude-sonnet-4-20250514',
-  'claude-3-5-sonnet-20241022',
-  'claude-3-5-haiku-20241022',
-  'claude-3-haiku-20240307',
+  'claude-haiku-5-5',
 ];
 
 async function callClaudeDirect(tweetText, apiKey) {
@@ -174,6 +173,7 @@ Tweet: "${tweetText.replace(/"/g, '\\"').slice(0, 800)}"`;
         body: JSON.stringify({
           model,
           max_tokens: 400,
+          thinking: { type: 'disabled' },
           messages: [{ role: 'user', content: prompt }],
         }),
       });
@@ -186,7 +186,9 @@ Tweet: "${tweetText.replace(/"/g, '\\"').slice(0, 800)}"`;
       }
 
       const data = await response.json();
-      const content = data.content[0].text;
+      const textBlock = (data.content || []).find(b => b.type === 'text');
+      if (!textBlock) throw new Error(`No text in Claude response (stop_reason: ${data.stop_reason})`);
+      const content = textBlock.text;
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (!jsonMatch) throw new Error('No JSON in Claude response');
       const result = JSON.parse(jsonMatch[0]);
