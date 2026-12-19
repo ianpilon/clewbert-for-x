@@ -26,21 +26,16 @@ const DEFAULT_SETTINGS = {
   apiKey: '',
 };
 
-const VIEWPOINT_BUCKETS = [
-  'tech optimism', 'tech skepticism', 'political left', 'political right',
-  'finance/crypto', 'health mainstream', 'health alternative',
-  'culture progressive', 'culture traditional', 'science/academic',
-  'sports/entertainment', 'personal/lifestyle',
-];
-
 // ── Session state (persisted in chrome.storage.session) ──────────────
+
+// A post "reads as hype" or "has substance" when that score is at least 50%.
+const SESSION_THRESHOLD = 0.5;
 
 const EMPTY_SESSION = {
   tweetCount: 0,
-  totalStress: 0,
+  hypeCount: 0,
+  substanceCount: 0,
   timeSpent: 0,
-  timeWellSpent: 0,
-  viewpointsSeen: [],
   startTime: Date.now(),
 };
 
@@ -51,7 +46,8 @@ let sessionReadyPromise = _hydrateSession();
 async function _hydrateSession() {
   try {
     const stored = await chrome.storage.session.get('fc_session');
-    if (stored.fc_session) {
+    // Sessions saved before the hype/substance totals existed start over.
+    if (stored.fc_session && 'hypeCount' in stored.fc_session) {
       session = { ...EMPTY_SESSION, ...stored.fc_session };
     } else {
       session = { ...EMPTY_SESSION, startTime: Date.now() };
@@ -68,21 +64,9 @@ async function updateSession(result) {
   if (!sessionReady) await sessionReadyPromise;
 
   session.tweetCount += 1;
-  session.totalStress += (result.stress || 0);
   session.timeSpent += (result.time_cost_seconds || 0);
-
-  const v = result.value || {};
-  const goodValue = Math.max(v.learning || 0, v.entertainment || 0, v.connection || 0);
-  if (goodValue > (v.waste || 0)) {
-    session.timeWellSpent += (result.time_cost_seconds || 0);
-  }
-
-  const vps = result.viewpoints || [];
-  for (const vp of vps) {
-    if (!session.viewpointsSeen.includes(vp)) {
-      session.viewpointsSeen.push(vp);
-    }
-  }
+  if ((result.hype || 0) >= SESSION_THRESHOLD) session.hypeCount += 1;
+  if ((result.substance || 0) >= SESSION_THRESHOLD) session.substanceCount += 1;
 
   try {
     await chrome.storage.session.set({ fc_session: session });
@@ -95,9 +79,8 @@ function getSessionMetrics() {
   const n = session.tweetCount || 1;
   return {
     ...session,
-    doomScrollScore: Math.round((session.totalStress / n) * 100),
-    timeValueRatio: session.timeSpent > 0 ? +(session.timeWellSpent / session.timeSpent).toFixed(2) : 1,
-    echoChamberScore: +(session.viewpointsSeen.length / VIEWPOINT_BUCKETS.length).toFixed(2),
+    hypeShare: Math.round(((session.hypeCount || 0) / n) * 100),
+    substanceShare: Math.round(((session.substanceCount || 0) / n) * 100),
   };
 }
 
@@ -138,26 +121,22 @@ const CLAUDE_MODELS = [
 ];
 
 async function callClaudeDirect(tweetText, apiKey) {
-  const prompt = `You are a social media wellness analysis engine. Analyze this tweet's FULL MEANING AND CONTEXT — not just individual keywords. Consider the overall intent, tone, subject matter, and emotional impact on the reader.
+  const prompt = `You judge one post from X for a reader who wants real information and is tired of hype: posts that sound big to get views, where the claims fall apart on closer research. Judge the whole meaning of the post, not single words.
 
 Return ONLY valid JSON, no other text.
 
 Format:
-{"value":{"learning":0.XX,"entertainment":0.XX,"connection":0.XX,"waste":0.XX},"stress":0.XX,"viewpoints":["bucket1"],"time_cost_seconds":N,"verdict":"One sentence, max 15 words"}
+{"substance":0.XX,"hype":0.XX,"hype_reasons":["..."],"claim":"...","proof":"...","verdict":"One plain sentence, max 12 words"}
 
 Rules:
-- Analyze the COMPLETE CONTEXT of the tweet. "I love you" said before a boxing knockout is sports entertainment, NOT genuine human connection. Violence described in news is stressful content, not connection.
-- value: four floats 0.0-1.0. What does this tweet ACTUALLY deliver to the reader?
-  - learning: genuine new information, insight, education
-  - entertainment: humor, sports, art, amusement (boxing highlights = entertainment)
-  - connection: authentic human empathy, support, community
-  - waste: engagement bait, empty provocation, rage farming, hollow takes
-- stress: 0.0 (calm) to 1.0 (fight-or-flight). Content about violence, crime, conflict, fear should score HIGH even if the framing is positive.
-- viewpoints: 1-3 from: tech optimism, tech skepticism, political left, political right, finance/crypto, health mainstream, health alternative, culture progressive, culture traditional, science/academic, sports/entertainment, personal/lifestyle
-- time_cost_seconds: estimated seconds to read (word count / 3.5, minimum 3)
-- verdict: honest one-liner about the tweet's real value-for-time to the reader
+- substance: 0.0 to 1.0. How much specific, checkable information the post gives: facts, numbers, names, how something works, links to code, papers or data. A brag or an opinion with no specifics is low. Concrete facts still count when the tone is promotional.
+- hype: 0.0 to 1.0. How big the claims and the language are compared with the proof in the post. High: superlatives and urgency, claims that something replaces or beats everything, revenue or growth numbers with no context, no source, pushing a product, signup or link. Low: plain statements, or big claims backed by a named source, paper, code or demo. You cannot check whether claims are true, so judge how the post is pitched, not whether it is false.
+- hype_reasons: 0 to 3 items, only from: "big words", "big claim", "no proof", "selling something". Empty when hype is under 0.3.
+- claim: the single most important claim in the post that someone could check, in plain words, max 25 words. Empty string when the post makes no checkable claim (a joke, an opinion, a feeling).
+- proof: what would show the claim is true, max 15 words, for example "the code repository and a run of the demo". Empty string when claim is empty.
+- verdict: is this post worth the reader's attention, and why, in plain words.
 
-Tweet: "${tweetText.replace(/"/g, '\\"').slice(0, 800)}"`;
+Post: "${tweetText.replace(/"/g, '\\"').slice(0, 800)}"`;
 
   let lastError = null;
   for (const model of CLAUDE_MODELS) {
@@ -192,6 +171,7 @@ Tweet: "${tweetText.replace(/"/g, '\\"').slice(0, 800)}"`;
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (!jsonMatch) throw new Error('No JSON in Claude response');
       const result = JSON.parse(jsonMatch[0]);
+      result.time_cost_seconds = readingSeconds(tweetText);
       result._source = `claude (${model})`;
       console.log(`[FeedCheck] Claude analysis via ${model}:`, result);
       return result;
@@ -245,45 +225,22 @@ async function callCustomBackend(tweetText, endpoint) {
 
 // ── Local heuristic engine ───────────────────────────────────────────
 
-const _STRESS_KEYWORDS = {
-  outrage: 'absurd angry awful corrupt criminal cruel despicable disgusting embarrassing evil exploit fraud furious greed horrible hypocrisy idiot illegal immoral incompetent injustice insane liar lie manipulate outrage pathetic predator propaganda racist rage scandal scam shame sick steal stupid terrible trash unfair unforgivable vile wrong'.split(' '),
-  fear: 'afraid alarming anxiety attack banned bomb catastrophe collapse crash crisis danger dead death destroy disaster doom emergency enemy explode fatal fear fight fire flood gun harm horror hurt kill knife murder panic perp poison risk scared shock stab suffer terror threat toxic trauma victim violence violent virus war warning weapon worry'.split(' '),
-  pressure: 'grind hustle obsess discipline sigma 10x grindset weak lazy pathetic soft loser behind failing wasting missed'.split(' '),
-};
-
-const _VALUE_KEYWORDS = {
-  learning: 'according algorithm analysis cause compare context correlate data demonstrate effect estimate evaluate evidence example explain fact figure hypothesis implication logic moreover nuance observe percent proof prove reason research result science significant source statistic study theory therefore variable insight paper methodology framework concept principle fundamental'.split(' '),
-  entertainment: 'lol lmao haha funny hilarious joke comedy meme parody satire wholesome cute adorable amazing beautiful art music movie show game play watch listen enjoy fun laugh smile creative brilliant legendary iconic'.split(' '),
-  connection: 'agree relate same feel together community support help share friend family love care empathy understand grateful thankful appreciate kind hug proud celebrate congrats welcome miss remember tribute honor inspire encourage solidarity'.split(' '),
-  waste: 'ratio cope seethe clown mid based cringe cancel cancelled stan fam slay ong bait ragebait engagement impressions thread giveaway retweet'.split(' '),
-};
-
-const _VP_KEYWORDS = {
-  'tech optimism': 'ai innovation startup disrupt scale automate future progress breakthrough agi exponential bullish'.split(' '),
-  'tech skepticism': 'surveillance privacy monopoly dystopia alignment regulation antitrust bias deepfake'.split(' '),
-  'political left': 'equity inequality workers union progressive marginalized redistribute billionaire'.split(' '),
-  'political right': 'freedom liberty deregulate patriot traditional border constitution meritocracy'.split(' '),
-  'finance/crypto': 'bitcoin crypto ethereum defi nft blockchain stock invest market portfolio dividend yield inflation'.split(' '),
-  'health mainstream': 'vaccine cdc fda clinical peer-reviewed doctor physician prescription therapy diagnosis treatment medical'.split(' '),
-  'health alternative': 'natural holistic detox cleanse supplement organic homeopathic biohack'.split(' '),
-  'culture progressive': 'representation inclusion diverse lgbtq pronouns intersectional ally privilege awareness empowerment'.split(' '),
-  'culture traditional': 'tradition heritage faith church marriage parenting conservative morals virtue'.split(' '),
-  'science/academic': 'study research paper peer journal hypothesis experiment methodology findings conclusion professor university phd'.split(' '),
-  'sports/entertainment': 'game score championship playoff season player coach mvp draft trade concert album tour streaming netflix premiere'.split(' '),
-  'personal/lifestyle': 'routine workout recipe travel outfit aesthetic vlog productivity habits goals'.split(' '),
-};
-
-function _seededRandom(text) {
-  let h = 0;
-  for (let i = 0; i < text.length; i++) {
-    h = ((h << 5) - h + text.charCodeAt(i)) | 0;
-  }
-  h = Math.abs(h);
-  return () => {
-    h = (h * 16807 + 0) % 2147483647;
-    return (h - 1) / 2147483646;
-  };
+function readingSeconds(text) {
+  return Math.max(3, Math.round((text || '').split(/\s+/).length / 3.5));
 }
+
+// Words that point to hype, grouped by the reason shown on the panel.
+const _HYPE_KEYWORDS = {
+  'big words': 'insane insanely crazy incredible unbelievable massive huge wild mind-blowing mindblowing game-changer gamechanger revolutionary unreal banger goated holy literally'.split(' '),
+  'big claim': '10x 100x 1000x replaces replaced dead killer destroys obsolete overnight everything nobody everyone secret millions billions guaranteed'.split(' '),
+  'selling something': 'free dm signup sign-up waitlist join course discount subscribe bookmark 👇 🧵 link'.split(' '),
+};
+
+// Words that point to real, checkable information.
+const _SUBSTANCE_KEYWORDS = 'according algorithm analysis benchmark cause compare context data demonstrate docs effect estimate evaluate evidence example explain fact github arxiv hypothesis method methodology paper percent proof repo research result results science source statistic study theory measured tested'.split(' ');
+
+// Words that show proof is offered, which weakens "no proof".
+const _PROOF_KEYWORDS = 'github arxiv paper repo source study benchmark docs data'.split(' ');
 
 function _scoreKeywords(lower, words, keywords) {
   let hits = 0;
@@ -294,103 +251,51 @@ function _scoreKeywords(lower, words, keywords) {
 }
 
 function predictHeuristic(tweetText) {
-  const lower = (tweetText || 'empty').toLowerCase();
-  const words = new Set(lower.split(/\s+/));
-  const rng = _seededRandom(lower);
-  const pick = (min, max) => +(min + rng() * (max - min)).toFixed(2);
+  const lower = (tweetText || '').toLowerCase();
+  const words = new Set(lower.split(/[\s.,!?;:()"'“”]+/));
+  const time_cost_seconds = readingSeconds(tweetText);
 
-  // Stress — each hit contributes significantly (1 hit ≈ 0.2, 3 hits ≈ 0.55, 5+ ≈ 0.8+)
-  let stressHits = 0;
-  for (const kws of Object.values(_STRESS_KEYWORDS)) {
-    stressHits += _scoreKeywords(lower, words, kws);
+  const hypeHits = {};
+  let hypeTotal = 0;
+  for (const [reason, kws] of Object.entries(_HYPE_KEYWORDS)) {
+    hypeHits[reason] = _scoreKeywords(lower, words, kws);
+    hypeTotal += hypeHits[reason];
   }
-  const rawStress = Math.min(1, stressHits * 0.18);
-  let stress = +(0.03 + rawStress * 0.95 + pick(-0.03, 0.03)).toFixed(2);
-  stress = Math.max(0, Math.min(1, stress));
+  const substanceHits = _scoreKeywords(lower, words, _SUBSTANCE_KEYWORDS);
+  const proofHits = _scoreKeywords(lower, words, _PROOF_KEYWORDS);
 
-  // Value — stress bleeds into waste and suppresses positive categories
-  const vScores = {};
-  for (const [cat, kws] of Object.entries(_VALUE_KEYWORDS)) {
-    vScores[cat] = _scoreKeywords(lower, words, kws);
-  }
-  // Stress keywords also count as waste hits
-  vScores.waste = (vScores.waste || 0) + stressHits;
-
-  const totalHits = Object.values(vScores).reduce((a, b) => a + b, 0) || 1;
-  const value = {};
-  for (const cat of ['learning', 'entertainment', 'connection', 'waste']) {
-    let raw = vScores[cat] / totalHits;
-    // High stress suppresses positive categories
-    if (cat !== 'waste' && stress > 0.3) {
-      raw *= Math.max(0.1, 1 - stress);
-    }
-    value[cat] = +Math.max(0, Math.min(1, raw + pick(-0.03, 0.03))).toFixed(2);
-  }
-  if (Object.values(vScores).reduce((a, b) => a + b, 0) === 0) {
-    value.learning = pick(0.05, 0.15);
-    value.entertainment = pick(0.10, 0.25);
-    value.connection = pick(0.05, 0.15);
-    value.waste = pick(0.35, 0.55);
+  // Too few listed words to judge: say so instead of guessing from one or two words.
+  const MIN_KEYWORD_HITS = 3;
+  if (hypeTotal + substanceHits < MIN_KEYWORD_HITS) {
+    return {
+      insufficient: true,
+      time_cost_seconds,
+      verdict: 'Not enough to judge',
+      _source: 'heuristic (offline)',
+    };
   }
 
-  // Viewpoints
-  const vpScores = [];
-  for (const [bucket, kws] of Object.entries(_VP_KEYWORDS)) {
-    const hits = _scoreKeywords(lower, words, kws);
-    if (hits > 0) vpScores.push([bucket, hits]);
-  }
-  vpScores.sort((a, b) => b[1] - a[1]);
-  let viewpoints = vpScores.slice(0, 3).map(v => v[0]);
-  if (viewpoints.length === 0) {
-    viewpoints = [['personal/lifestyle', 'sports/entertainment'][Math.floor(rng() * 2)]];
+  const substance = +Math.min(1, substanceHits * 0.2).toFixed(2);
+  const hype = +Math.max(0, Math.min(1, hypeTotal * 0.2 - (proofHits ? 0.15 : 0))).toFixed(2);
+
+  const hype_reasons = [];
+  if (hype >= 0.3) {
+    for (const reason of ['big words', 'big claim']) if (hypeHits[reason]) hype_reasons.push(reason);
+    if (!proofHits && (hypeHits['big words'] || hypeHits['big claim'])) hype_reasons.push('no proof');
+    if (hypeHits['selling something']) hype_reasons.push('selling something');
   }
 
-  // Time cost
-  const wordCount = tweetText.split(/\s+/).length;
-  const time_cost_seconds = Math.max(3, Math.round(wordCount / 3.5));
+  let verdict;
+  if (hype >= 0.5) verdict = 'Pitched like hype: check before you spend time on it';
+  else if (substance >= 0.5) verdict = 'Has real, checkable information';
+  else verdict = 'Some information, some hype';
 
-  // Verdict — stress overrides positive verdicts at moderate levels
-  const dominant = Object.entries(value).sort((a, b) => b[1] - a[1])[0][0];
-  let verdicts;
-  if (stress > 0.35) {
-    verdicts = [
-      `${time_cost_seconds}s of cortisol you didn't need`,
-      `${time_cost_seconds}s of stress-inducing content`,
-      `Your fight-or-flight just earned someone engagement`,
-      `High stress content — ${time_cost_seconds}s of tension`,
-    ];
-  } else if (dominant === 'waste') {
-    verdicts = [
-      `${time_cost_seconds}s of empty calories`,
-      `Engagement bait — ${time_cost_seconds}s you won't get back`,
-      `This tweet costs ${time_cost_seconds}s and returns nothing`,
-    ];
-  } else if (dominant === 'learning') {
-    verdicts = [
-      `${time_cost_seconds}s well spent — genuine information`,
-      `Worth the ${time_cost_seconds}s — real signal`,
-    ];
-  } else if (dominant === 'entertainment') {
-    verdicts = [
-      `${time_cost_seconds}s of genuine entertainment`,
-      `Fair trade — ${time_cost_seconds}s for a real laugh`,
-    ];
-  } else if (dominant === 'connection') {
-    verdicts = [
-      `${time_cost_seconds}s of real human connection`,
-      `Worth it — genuine warmth`,
-    ];
-  } else {
-    verdicts = [`${time_cost_seconds}s — mixed bag`];
-  }
-
-  const idx = Math.floor(rng() * verdicts.length);
   return {
-    value,
-    stress,
-    viewpoints,
+    substance,
+    hype,
+    hype_reasons: hype_reasons.slice(0, 3),
     time_cost_seconds,
-    verdict: verdicts[idx],
+    verdict,
     _source: 'heuristic (offline)',
   };
 }
@@ -431,8 +336,8 @@ async function processRequest(tweetText, settings) {
     memoryCache.delete(firstKey);
   }
 
-  // Update session
-  await updateSession(result);
+  // Update session (posts keyword mode could not judge are left out of the totals)
+  if (!result.insufficient) await updateSession(result);
 
   return result;
 }
@@ -458,6 +363,153 @@ function enqueueRequest(tweetText, settings) {
   });
 }
 
+// ── Canvas (Clewbert / Context Canvas) ───────────────────────────────
+// Saves posts to a board and starts checks there. The canvas sits behind Cloudflare Access, so every call carries a
+// Cloudflare service token (made in Zero Trust > Access > Service auth and allowed on the canvas's Access app).
+
+const CANVAS_DEFAULT_URL = 'https://context-canvas.voiceclaw.ca';
+const CHECK_ENDED = ['done', 'stopped', 'failed', 'unfinished', 'partial'];   // the canvas runner's ended states
+const CHECK_POLL_MINUTES = 0.5;
+
+async function getCanvasSettings() {
+  const { feedcheck_canvas: c } = await chrome.storage.local.get('feedcheck_canvas');
+  return { url: CANVAS_DEFAULT_URL, tokenId: '', tokenSecret: '', ...(c || {}) };
+}
+
+async function canvasFetch(path, options = {}) {
+  const c = await getCanvasSettings();
+  if (!c.tokenId || !c.tokenSecret) {
+    throw new Error('Add your canvas access token in the FeedCheck menu first.');
+  }
+  const base = c.url.replace(/\/$/, '');
+  const res = await fetch(`${base}/api/${path}`, {
+    ...options,
+    redirect: 'manual',   // Access answers a bad token with a redirect to its sign-in page
+    headers: {
+      ...(options.headers || {}),
+      'CF-Access-Client-Id': c.tokenId,
+      'CF-Access-Client-Secret': c.tokenSecret,
+      'X-Client': 'feedcheck',
+    },
+  });
+  if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
+    throw new Error('The canvas did not accept the access token.');
+  }
+  if (!res.ok) throw new Error(`The canvas answered with error ${res.status}.`);
+  return res.json();
+}
+
+let boardCache = { at: 0, boards: [] };
+
+async function canvasBoards() {
+  if (Date.now() - boardCache.at < 5 * 60 * 1000 && boardCache.boards.length) return boardCache.boards;
+  const cards = await canvasFetch('boards?light=1');
+  const boards = (cards || []).filter(b => !b.archived).map(b => ({
+    id: b.id,
+    name: b.name || 'Untitled board',
+    updated: b.updated || 0,
+    yours: b.by !== 'agent' && b.by !== 'assistant',   // the canvas leaves agents' boards out of Recent; so does the picker
+    bounds: b.bounds || null,
+  }));
+  boardCache = { at: Date.now(), boards };
+  return boards;
+}
+
+function checkTask(post) {
+  return `Check this claim from a post on X: "${post.claim}".` +
+    (post.proof ? ` What would prove it: ${post.proof}.` : '') +
+    ` The post and its link are on the selected note and link card. Look for the real evidence (code repository, paper, demo, named sources).` +
+    ` Start your answer with one of: Holds up, Overstated, or No evidence. Then give the sources you used.`;
+}
+
+// Puts the post on a board as a note plus a link card, to the right of everything already there.
+// With check, also starts a task on those two items. Returns { boardName, run? }.
+async function canvasSave(boardId, post, check) {
+  const boards = await canvasBoards();
+  const board = boards.find(b => b.id === boardId);
+  if (!board) throw new Error('That board was not found. Reload X and try again.');
+
+  const b = board.bounds;
+  const x = b ? b[2] + 120 : 0;
+  const y = b ? b[1] : 0;
+  const stamp = Date.now().toString(36);
+  const lines = [`${post.author || 'A post on X'}:`, post.text];
+  if (post.claim) lines.push('', `Claim: ${post.claim}`);
+  if (post.proof) lines.push(`What would prove it: ${post.proof}`);
+  const note = { id: `fc${stamp}n`, type: 'note', text: lines.join('\n'), fs: 14, x, y, w: 320, h: 320 };
+  const link = {
+    id: `fc${stamp}l`, type: 'link', url: post.url, x, y: y + 330, w: 320, h: 132,
+    unfurl: { title: `Post by ${post.author || 'someone'} on X`, desc: (post.text || '').slice(0, 200), img: '', pub: 'x.com' },
+  };
+  await canvasFetch(`boards/${boardId}/patch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ put: [note, link] }),
+  });
+  board.bounds = [b ? b[0] : x, b ? b[1] : y, x + 320, Math.max(b ? b[3] : 0, y + 462)];   // the next save lands to the right of this one
+
+  if (!check) return { boardName: board.name };
+
+  const started = await canvasFetch(`agents/${boardId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: checkTask(post), selected: [note.id, link.id], mode: 'team' }),
+  });
+  const { feedcheck_checks: checks = [] } = await chrome.storage.local.get('feedcheck_checks');
+  checks.push({ run: started.run, boardId, boardName: board.name, claim: post.claim, started: Date.now() });
+  await chrome.storage.local.set({ feedcheck_checks: checks });
+  await updateCheckBadge(checks);
+  chrome.alarms.create('feedcheck-checks', { periodInMinutes: CHECK_POLL_MINUTES });
+  return { boardName: board.name, run: started.run };
+}
+
+async function updateCheckBadge(checks) {
+  const n = checks.length;
+  await chrome.action.setBadgeText({ text: n ? String(n) : '' });
+  if (n) await chrome.action.setBadgeBackgroundColor({ color: '#00bfa5' });
+}
+
+// Asks the canvas how the running checks are doing; a check that ended or waits on a question becomes news for the page.
+async function pollChecks() {
+  const { feedcheck_checks: checks = [], feedcheck_news: news = [] } = await chrome.storage.local.get(['feedcheck_checks', 'feedcheck_news']);
+  if (!checks.length) {
+    chrome.alarms.clear('feedcheck-checks');
+    return;
+  }
+  let runs;
+  try {
+    runs = (await canvasFetch('tasks')).runs || [];
+  } catch (e) {
+    console.warn('[FeedCheck] check poll failed:', e.message);
+    return;
+  }
+  const byId = new Map(runs.map(r => [r.id, r]));
+  const base = (await getCanvasSettings()).url.replace(/\/$/, '');
+  const still = [];
+  for (const c of checks) {
+    const r = byId.get(c.run);
+    const ended = !r || CHECK_ENDED.includes(r.status);
+    const asking = r && r.status === 'waiting' && !c.asked;
+    if (ended || asking) {
+      news.push({
+        id: `${c.run}-${ended ? 'end' : 'ask'}`,
+        kind: ended ? (r ? r.status : 'gone') : 'question',
+        claim: c.claim,
+        boardName: c.boardName,
+        summary: r ? (ended ? r.summary || r.step : r.question) || '' : '',
+        open: `${base}/#${c.boardId}`,
+      });
+    }
+    if (!ended) still.push(asking ? { ...c, asked: true } : c);
+  }
+  await chrome.storage.local.set({ feedcheck_checks: still, feedcheck_news: news.slice(-20) });
+  await updateCheckBadge(still);
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'feedcheck-checks') pollChecks();
+});
+
 // ── Message listener ─────────────────────────────────────────────────
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -481,9 +533,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'FEEDCHECK_GET_SETTINGS') {
     getSettings().then((settings) => {
-      const endpoint = (settings.apiEndpoint || HOSTED_ENDPOINT || '').trim();
-      const hasBackend = (endpoint.length > 0 && !endpoint.includes('your-username')) || !!settings.apiKey;
-      sendResponse({ data: settings, hasBackend });
+      sendResponse({ data: settings });
     });
     return true;
   }
@@ -493,6 +543,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!sessionReady) await sessionReadyPromise;
       sendResponse({ data: getSessionMetrics() });
     })();
+    return true;
+  }
+
+  if (message.type === 'FEEDCHECK_CANVAS_BOARDS') {
+    canvasBoards().then(
+      (boards) => sendResponse({ data: boards.map(({ bounds, ...b }) => b) }),
+      (e) => sendResponse({ error: e.message }),
+    );
+    return true;
+  }
+
+  if (message.type === 'FEEDCHECK_CANVAS_SAVE') {
+    canvasSave(message.boardId, message.post, !!message.check).then(
+      (data) => sendResponse({ data }),
+      (e) => sendResponse({ error: e.message }),
+    );
+    return true;
+  }
+
+  if (message.type === 'FEEDCHECK_CANVAS_NEWS') {   // the page takes the finished checks to show, once each
+    chrome.storage.local.get('feedcheck_news').then(({ feedcheck_news: news = [] }) => {
+      chrome.storage.local.set({ feedcheck_news: [] });
+      sendResponse({ data: news });
+    });
     return true;
   }
 

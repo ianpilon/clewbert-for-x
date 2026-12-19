@@ -2,22 +2,24 @@
 
 /**
  * FeedCheck per-tweet widget — pure DOM/CSS, no WebGL.
- * Shows a compact verdict + stress dot below each tweet,
- * expandable to value bars + viewpoint pills.
+ * Shows a compact verdict + hype dot below each tweet,
+ * expandable to Substance and Hype bars.
  */
 
 // eslint-disable-next-line no-unused-vars
 class FeedCheckTweetWidget {
-  constructor(container, data) {
+  constructor(container, data, post, send) {
     this.container = container;
     this.data = data;
+    this.post = post || {};   // { url, author, text } of the post, for the canvas
+    this.send = send;         // the page's message sender to the service worker
     this._expanded = true;
     this._build();
   }
 
   _build() {
     const d = this.data;
-    const stress = d.stress || 0;
+    const hype = d.hype || 0;
 
     // Root
     this.el = document.createElement('div');
@@ -28,11 +30,12 @@ class FeedCheckTweetWidget {
     compact.className = 'fc-compact';
     compact.addEventListener('click', () => this.toggle());
 
-    // Stress dot
+    // Dot: grey when not judged, otherwise by hype
     const dot = document.createElement('span');
     dot.className = 'fc-stress-dot';
-    if (stress > 0.6) dot.classList.add('fc-stress-high');
-    else if (stress > 0.3) dot.classList.add('fc-stress-med');
+    if (d.insufficient) dot.classList.add('fc-stress-unknown');
+    else if (hype > 0.6) dot.classList.add('fc-stress-high');
+    else if (hype > 0.3) dot.classList.add('fc-stress-med');
     else dot.classList.add('fc-stress-low');
     compact.appendChild(dot);
 
@@ -56,100 +59,169 @@ class FeedCheckTweetWidget {
     detail.className = 'fc-detail fc-detail-open';
     this._detail = detail;
 
-    // Value bars
-    const barsWrap = document.createElement('div');
-    barsWrap.className = 'fc-bars';
-
-    const value = d.value || {};
-    const categories = [
-      { key: 'learning', label: 'Learning', color: '#00bfa5' },
-      { key: 'entertainment', label: 'Entertainment', color: '#7c4dff' },
-      { key: 'connection', label: 'Connection', color: '#448aff' },
-      { key: 'waste', label: 'Waste', color: '#ff1744' },
-    ];
-
-    for (const cat of categories) {
-      const val = value[cat.key] || 0;
-      const row = document.createElement('div');
-      row.className = 'fc-bar-row';
-
-      const label = document.createElement('span');
-      label.className = 'fc-bar-label';
-      label.textContent = cat.label;
-
-      const track = document.createElement('div');
-      track.className = 'fc-bar-track';
-
-      const fill = document.createElement('div');
-      fill.className = 'fc-bar-fill';
-      fill.style.width = `${Math.round(val * 100)}%`;
-      fill.style.background = cat.color;
-      track.appendChild(fill);
-
-      const pct = document.createElement('span');
-      pct.className = 'fc-bar-pct';
-      pct.textContent = `${Math.round(val * 100)}%`;
-
-      row.appendChild(label);
-      row.appendChild(track);
-      row.appendChild(pct);
-      barsWrap.appendChild(row);
-    }
-    detail.appendChild(barsWrap);
-
-    // Stress meter
-    const stressRow = document.createElement('div');
-    stressRow.className = 'fc-stress-row';
-    const stressLabel = document.createElement('span');
-    stressLabel.className = 'fc-stress-label';
-    stressLabel.textContent = 'Stress Impact';
-    const stressMeter = document.createElement('div');
-    stressMeter.className = 'fc-stress-meter';
-    const stressFill = document.createElement('div');
-    stressFill.className = 'fc-stress-fill';
-    stressFill.style.width = `${Math.round(stress * 100)}%`;
-    if (stress > 0.6) stressFill.style.background = '#ff1744';
-    else if (stress > 0.3) stressFill.style.background = '#ffab00';
-    else stressFill.style.background = '#00bfa5';
-    stressMeter.appendChild(stressFill);
-    const stressPct = document.createElement('span');
-    stressPct.className = 'fc-bar-pct';
-    stressPct.textContent = `${Math.round(stress * 100)}%`;
-    stressRow.appendChild(stressLabel);
-    stressRow.appendChild(stressMeter);
-    stressRow.appendChild(stressPct);
-    detail.appendChild(stressRow);
-
-    // Viewpoint pills
-    const vps = d.viewpoints || [];
-    if (vps.length > 0) {
-      const vpWrap = document.createElement('div');
-      vpWrap.className = 'fc-viewpoints';
-      const vpLabel = document.createElement('span');
-      vpLabel.className = 'fc-vp-label';
-      vpLabel.textContent = 'Viewpoints';
-      vpWrap.appendChild(vpLabel);
-      const pillRow = document.createElement('div');
-      pillRow.className = 'fc-pill-row';
-      for (const vp of vps) {
-        const pill = document.createElement('span');
-        pill.className = 'fc-vp-pill';
-        pill.textContent = vp;
-        pillRow.appendChild(pill);
+    if (!d.insufficient) {
+      // Substance and Hype bars
+      const barsWrap = document.createElement('div');
+      barsWrap.className = 'fc-bars';
+      const bars = [
+        { label: 'Substance', val: d.substance || 0, color: '#00bfa5' },
+        { label: 'Hype', val: hype, color: '#ff1744' },
+      ];
+      for (const bar of bars) {
+        const row = document.createElement('div');
+        row.className = 'fc-bar-row';
+        const label = document.createElement('span');
+        label.className = 'fc-bar-label';
+        label.textContent = bar.label;
+        const track = document.createElement('div');
+        track.className = 'fc-bar-track';
+        const fill = document.createElement('div');
+        fill.className = 'fc-bar-fill';
+        fill.style.width = `${Math.round(bar.val * 100)}%`;
+        fill.style.background = bar.color;
+        track.appendChild(fill);
+        const pct = document.createElement('span');
+        pct.className = 'fc-bar-pct';
+        pct.textContent = `${Math.round(bar.val * 100)}%`;
+        row.appendChild(label);
+        row.appendChild(track);
+        row.appendChild(pct);
+        barsWrap.appendChild(row);
       }
-      vpWrap.appendChild(pillRow);
-      detail.appendChild(vpWrap);
+      detail.appendChild(barsWrap);
+
+      // Why it reads as hype
+      const reasons = d.hype_reasons || [];
+      if (reasons.length > 0) {
+        const why = document.createElement('div');
+        why.className = 'fc-hype-reasons';
+        why.textContent = `Why it reads as hype: ${reasons.join(' · ')}`;
+        detail.appendChild(why);
+      }
+
+      // The claim someone could check, and what would prove it
+      if (d.claim) {
+        const claim = document.createElement('div');
+        claim.className = 'fc-claim';
+        claim.textContent = `Claim: ${d.claim}`;
+        detail.appendChild(claim);
+        if (d.proof) {
+          const proof = document.createElement('div');
+          proof.className = 'fc-claim fc-claim-proof';
+          proof.textContent = `What would prove it: ${d.proof}`;
+          detail.appendChild(proof);
+        }
+      }
+
+      // Canvas actions: Check it (when there is a claim) and Save
+      if (this.send) {
+        const actions = document.createElement('div');
+        actions.className = 'fc-actions';
+        if (d.claim) {
+          const check = document.createElement('button');
+          check.className = 'fc-btn';
+          check.textContent = 'Check it';
+          check.addEventListener('click', (e) => { e.stopPropagation(); this._openPicker(true); });
+          actions.appendChild(check);
+        }
+        const save = document.createElement('button');
+        save.className = 'fc-btn fc-btn-quiet';
+        save.textContent = 'Save to a board';
+        save.addEventListener('click', (e) => { e.stopPropagation(); this._openPicker(false); });
+        actions.appendChild(save);
+        this._status = document.createElement('span');
+        this._status.className = 'fc-action-status';
+        actions.appendChild(this._status);
+        detail.appendChild(actions);
+        this._pickerSlot = document.createElement('div');
+        detail.appendChild(this._pickerSlot);
+      }
     }
 
     // Time cost + source
     const timeCost = document.createElement('div');
     timeCost.className = 'fc-time-cost';
     const source = d._source || 'unknown';
-    timeCost.textContent = `~${d.time_cost_seconds || '?'}s reading time · ${source}`;
+    const note = d.insufficient ? ' · too few clear words' : '';
+    timeCost.textContent = `~${d.time_cost_seconds || '?'}s reading time · ${source}${note}`;
     detail.appendChild(timeCost);
 
     this.el.appendChild(detail);
     this.container.appendChild(this.el);
+  }
+
+  // A board picker inside the panel: the 5 boards you changed last, or every board matching what you type.
+  _openPicker(check) {
+    const slot = this._pickerSlot;
+    if (slot.firstChild) { slot.innerHTML = ''; return; }   // a second click closes it
+    const box = document.createElement('div');
+    box.className = 'fc-picker';
+    const title = document.createElement('div');
+    title.className = 'fc-picker-title';
+    title.textContent = check ? 'Check this claim on which board?' : 'Save this post to which board?';
+    const input = document.createElement('input');
+    input.className = 'fc-picker-search';
+    input.placeholder = 'Search all boards';
+    // X reacts to single keys (j, k, l, n…): keep the typing to this box
+    for (const ev of ['keydown', 'keyup', 'keypress']) input.addEventListener(ev, (e) => e.stopPropagation());
+    const list = document.createElement('div');
+    list.className = 'fc-picker-list';
+    list.textContent = 'Loading your boards…';
+    box.appendChild(title);
+    box.appendChild(input);
+    box.appendChild(list);
+    box.addEventListener('click', (e) => e.stopPropagation());
+    slot.appendChild(box);
+    input.focus();
+
+    this.send({ type: 'FEEDCHECK_CANVAS_BOARDS' }, (response, err) => {
+      const boards = response && response.data;
+      if (err || !boards) {
+        list.textContent = (response && response.error) || (err && err.message) || 'Your boards could not be loaded.';
+        return;
+      }
+      const draw = () => {
+        const q = input.value.trim().toLowerCase();
+        const shown = q
+          ? boards.filter(b => b.name.toLowerCase().includes(q)).slice(0, 8)
+          : boards.filter(b => b.yours).slice(0, 5);
+        list.innerHTML = '';
+        const head = document.createElement('div');
+        head.className = 'fc-picker-head';
+        head.textContent = q ? (shown.length ? 'Matching boards' : 'No board has that name') : 'Your recent boards';
+        list.appendChild(head);
+        for (const b of shown) {
+          const row = document.createElement('button');
+          row.className = 'fc-picker-row';
+          row.textContent = b.name;
+          row.addEventListener('click', () => this._sendToBoard(b, check));
+          list.appendChild(row);
+        }
+      };
+      input.addEventListener('input', draw);
+      input.addEventListener('keydown', (e) => {   // Enter picks the first board shown, Escape closes
+        if (e.key === 'Escape') slot.innerHTML = '';
+        if (e.key === 'Enter') { const first = list.querySelector('.fc-picker-row'); if (first) first.click(); }
+      });
+      draw();
+    });
+  }
+
+  _sendToBoard(board, check) {
+    this._pickerSlot.innerHTML = '';
+    this._status.textContent = check ? `Starting a check on ${board.name}…` : `Saving to ${board.name}…`;
+    const post = { ...this.post, claim: this.data.claim || '', proof: this.data.proof || '' };
+    this.send({ type: 'FEEDCHECK_CANVAS_SAVE', boardId: board.id, post, check }, (response, err) => {
+      if (err || !response || response.error) {
+        this._status.textContent = (response && response.error) || (err && err.message) || 'Not saved: the canvas could not be reached.';
+        this._status.classList.add('fc-action-error');
+        return;
+      }
+      this._status.classList.remove('fc-action-error');
+      this._status.textContent = check
+        ? `Checking on ${response.data.boardName}. You will see a note here when it is done.`
+        : `Saved to ${response.data.boardName}.`;
+    });
   }
 
   toggle() {

@@ -14,9 +14,8 @@ const els = {
   statusText: document.getElementById('statusText'),
   resetBtn: document.getElementById('resetBtn'),
   statTweets: document.getElementById('statTweets'),
-  statDoom: document.getElementById('statDoom'),
-  statValue: document.getElementById('statValue'),
-  statEcho: document.getElementById('statEcho'),
+  statHype: document.getElementById('statHype'),
+  statSubstance: document.getElementById('statSubstance'),
 };
 
 function setStatus(kind, text) {
@@ -24,16 +23,21 @@ function setStatus(kind, text) {
   els.statusText.textContent = text;
 }
 
-function updateStatus(settings, hasBackend) {
+function updateStatus(settings) {
   if (!settings.enabled) {
     setStatus('off', 'Off');
     return;
   }
-  if (hasBackend ?? !!(settings.apiEndpoint || settings.apiKey)) {
-    setStatus('on', 'Backend OK');
+  // Same order the service worker uses: own server first, then Claude key, then keywords.
+  if (settings.apiEndpoint) {
+    setStatus('on', 'Your own server');
     return;
   }
-  setStatus('on', 'Heuristic mode');
+  if (settings.apiKey) {
+    setStatus('on', 'Claude mode');
+    return;
+  }
+  setStatus('on', 'Keyword mode (free)');
 }
 
 function loadSettings() {
@@ -43,7 +47,7 @@ function loadSettings() {
     els.autoExpand.checked = settings.autoExpand;
     els.apiKey.value = settings.apiKey;
     els.apiEndpoint.value = settings.apiEndpoint;
-    updateStatus(settings, response?.hasBackend);
+    updateStatus(settings);
   });
 }
 
@@ -54,11 +58,7 @@ function saveSettings() {
     apiKey: els.apiKey.value.trim(),
     apiEndpoint: els.apiEndpoint.value.trim().replace(/\/$/, ''),
   };
-  chrome.storage.sync.set({ feedcheck_settings: settings }, () => {
-    chrome.runtime.sendMessage({ type: 'FEEDCHECK_GET_SETTINGS' }, (r) => {
-      updateStatus(settings, r?.hasBackend);
-    });
-  });
+  chrome.storage.sync.set({ feedcheck_settings: settings }, () => updateStatus(settings));
 }
 
 function loadSession() {
@@ -66,10 +66,8 @@ function loadSession() {
     if (!response || !response.data) return;
     const d = response.data;
     els.statTweets.textContent = d.tweetCount || 0;
-    els.statDoom.textContent = `${d.doomScrollScore || 0}/100`;
-    els.statValue.textContent = `${Math.round((d.timeValueRatio || 0) * 100)}%`;
-    const vpCount = (d.viewpointsSeen || []).length;
-    els.statEcho.textContent = `${Math.round((d.echoChamberScore || 0) * 100)}% (${vpCount}/12)`;
+    els.statHype.textContent = `${d.hypeShare || 0}%`;
+    els.statSubstance.textContent = `${d.substanceShare || 0}%`;
   });
 }
 
@@ -77,18 +75,34 @@ function resetSession() {
   chrome.runtime.sendMessage({ type: 'FEEDCHECK_RESET_SESSION' }, (response) => {
     if (response && response.data) {
       els.statTweets.textContent = 0;
-      els.statDoom.textContent = '0/100';
-      els.statValue.textContent = '—';
-      els.statEcho.textContent = '—';
+      els.statHype.textContent = '—';
+      els.statSubstance.textContent = '—';
     }
   });
 }
 
 els.enabled.addEventListener('change', saveSettings);
 els.autoExpand.addEventListener('change', saveSettings);
-els.apiKey.addEventListener('change', saveSettings);
+els.apiKey.addEventListener('input', saveSettings);
 els.apiEndpoint.addEventListener('change', saveSettings);
 els.resetBtn.addEventListener('click', resetSession);
+
+// The canvas address and its Cloudflare access token stay on this computer (local storage, not synced).
+const canvasEls = {
+  url: document.getElementById('canvasUrl'),
+  tokenId: document.getElementById('canvasTokenId'),
+  tokenSecret: document.getElementById('canvasTokenSecret'),
+};
+chrome.storage.local.get('feedcheck_canvas', ({ feedcheck_canvas: c }) => {
+  for (const k of Object.keys(canvasEls)) canvasEls[k].value = (c && c[k]) || '';
+});
+function saveCanvas() {
+  const c = {};
+  for (const k of Object.keys(canvasEls)) c[k] = canvasEls[k].value.trim();
+  if (!c.url) delete c.url;   // empty = the default address
+  chrome.storage.local.set({ feedcheck_canvas: c });
+}
+for (const el of Object.values(canvasEls)) el.addEventListener('input', saveCanvas);
 
 loadSettings();
 loadSession();

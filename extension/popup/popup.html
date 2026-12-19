@@ -279,26 +279,22 @@
     <div class="session" id="sessionSection">
       <div class="session-title">Session</div>
       <div class="stat-row">
-        <span class="stat-label">Tweets</span>
+        <span class="stat-label">Posts judged</span>
         <span class="stat-value" id="statTweets">0</span>
       </div>
       <div class="stat-row">
-        <span class="stat-label">Doom score</span>
-        <span class="stat-value" id="statDoom">0/100</span>
+        <span class="stat-label">Read as hype</span>
+        <span class="stat-value" id="statHype">—</span>
       </div>
       <div class="stat-row">
-        <span class="stat-label">Time well spent</span>
-        <span class="stat-value" id="statValue">—</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Viewpoint diversity</span>
-        <span class="stat-value" id="statEcho">—</span>
+        <span class="stat-label">Had substance</span>
+        <span class="stat-value" id="statSubstance">—</span>
       </div>
       <button class="reset-btn" id="resetBtn">Reset Session</button>
     </div>
 
     <details class="advanced">
-      <summary>Overrides</summary>
+      <summary>Use your own model</summary>
       <div class="adv-body">
         <div>
           <label for="apiEndpoint">Backend URL</label>
@@ -307,6 +303,24 @@
         <div>
           <label for="apiKey">Claude key</label>
           <input type="password" class="text-input" id="apiKey" placeholder="sk-ant-…" spellcheck="false">
+        </div>
+      </div>
+    </details>
+
+    <details class="advanced">
+      <summary>Your canvas</summary>
+      <div class="adv-body">
+        <div>
+          <label for="canvasUrl">Canvas address</label>
+          <input type="text" class="text-input" id="canvasUrl" placeholder="https://context-canvas.voiceclaw.ca" spellcheck="false">
+        </div>
+        <div>
+          <label for="canvasTokenId">Cloudflare access token: Client ID</label>
+          <input type="text" class="text-input" id="canvasTokenId" placeholder="….access" spellcheck="false">
+        </div>
+        <div>
+          <label for="canvasTokenSecret">Cloudflare access token: Client Secret</label>
+          <input type="password" class="text-input" id="canvasTokenSecret" spellcheck="false">
         </div>
       </div>
     </details>

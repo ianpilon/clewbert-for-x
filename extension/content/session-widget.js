@@ -2,7 +2,7 @@
 
 /**
  * FeedCheck session widget — floating bottom-right dashboard.
- * Shows 3 arc gauges: doom-scroll score, time-value ratio, echo chamber diversity.
+ * Shows 2 arc gauges: share of posts that read as hype, share with substance.
  * Expandable to show detailed stats. Fires alert banners at thresholds.
  */
 
@@ -10,7 +10,7 @@
 class FeedCheckSessionWidget {
   constructor() {
     this._expanded = false;
-    this._alerts = { stress: false, echo: false, time: false };
+    this._alerts = { hype: false };
     this._lastData = null;
     this._build();
   }
@@ -53,17 +53,13 @@ class FeedCheckSessionWidget {
     this._pill.className = 'fc-session-pill';
     this._pill.addEventListener('click', () => this._toggleDashboard());
 
-    // Doom gauge
-    this._doomGauge = this._createGauge('Doom', '#ff1744', '0');
-    this._pill.appendChild(this._doomGauge.wrap);
+    // Hype gauge
+    this._hypeGauge = this._createGauge('Hype', '#ff1744', '0');
+    this._pill.appendChild(this._hypeGauge.wrap);
 
-    // Value gauge
-    this._valueGauge = this._createGauge('Value', '#00bfa5', '100');
-    this._pill.appendChild(this._valueGauge.wrap);
-
-    // Echo gauge
-    this._echoGauge = this._createGauge('Echo', '#ffab00', '0');
-    this._pill.appendChild(this._echoGauge.wrap);
+    // Substance gauge
+    this._substanceGauge = this._createGauge('Substance', '#00bfa5', '0');
+    this._pill.appendChild(this._substanceGauge.wrap);
 
     this._root.appendChild(this._pill);
     document.body.appendChild(this._root);
@@ -113,28 +109,25 @@ class FeedCheckSessionWidget {
         }
       });
     } catch (e) { /* ignore */ }
-    this._alerts = { stress: false, echo: false, time: false };
+    this._alerts = { hype: false };
   }
 
   update(data) {
     this._lastData = data;
 
     // Update gauges
-    const doom = data.doomScrollScore || 0;
-    const valueRatio = Math.round((data.timeValueRatio || 0) * 100);
-    const echo = Math.round((data.echoChamberScore || 0) * 100);
+    const hype = data.hypeShare || 0;
+    const substance = data.substanceShare || 0;
 
-    this._setGauge(this._doomGauge, doom);
-    this._setGauge(this._valueGauge, valueRatio);
-    this._setGauge(this._echoGauge, echo);
+    this._setGauge(this._hypeGauge, hype);
+    this._setGauge(this._substanceGauge, substance);
 
     // Update dashboard stats
     this._statsEl.innerHTML = '';
     const stats = [
-      { label: 'Tweets analyzed', value: data.tweetCount || 0 },
-      { label: 'Doom-scroll score', value: `${doom}/100` },
-      { label: 'Time well spent', value: `${valueRatio}%` },
-      { label: 'Viewpoint diversity', value: `${echo}% (${(data.viewpointsSeen || []).length}/12)` },
+      { label: 'Posts judged', value: data.tweetCount || 0 },
+      { label: 'Read as hype', value: `${hype}%` },
+      { label: 'Had substance', value: `${substance}%` },
       { label: 'Total time consumed', value: this._formatTime(data.timeSpent || 0) },
       { label: 'Session start', value: this._formatSessionAge(data.startTime) },
     ];
@@ -173,27 +166,13 @@ class FeedCheckSessionWidget {
   }
 
   _checkAlerts(data) {
-    const doom = data.doomScrollScore || 0;
-    const echo = data.echoChamberScore || 0;
+    const hype = data.hypeShare || 0;
     const tweetCount = data.tweetCount || 0;
 
-    // Stress alert at doom score > 60 after 5+ tweets
-    if (doom > 60 && tweetCount >= 5 && !this._alerts.stress) {
-      this._alerts.stress = true;
-      this._showAlert('fc-alert-stress', 'Your stress exposure is high — consider taking a break');
-    }
-
-    // Echo chamber alert: very low diversity after 15+ tweets
-    if (echo < 20 && tweetCount >= 15 && !this._alerts.echo) {
-      this._alerts.echo = true;
-      this._showAlert('fc-alert-echo', 'Echo chamber detected — your feed lacks viewpoint diversity');
-    }
-
-    // Time waste alert: value ratio under 30% after 10+ tweets
-    const valueRatio = (data.timeValueRatio || 0) * 100;
-    if (valueRatio < 30 && tweetCount >= 10 && !this._alerts.time) {
-      this._alerts.time = true;
-      this._showAlert('fc-alert-time', 'Low value session — most of your time is going to waste content');
+    // Hype alert: half or more of 10+ judged posts read as hype
+    if (hype >= 50 && tweetCount >= 10 && !this._alerts.hype) {
+      this._alerts.hype = true;
+      this._showAlert('fc-alert-stress', `${hype}% of the posts in your feed so far read as hype`);
     }
   }
 

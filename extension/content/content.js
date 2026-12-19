@@ -15,6 +15,26 @@
     return t.includes('replying to');
   }
 
+  // On a post's own page (/status/ID), only the main post is analyzed, not the replies.
+  // The main post's time link points to that same ID.
+  function isReplyOnPostPage(article) {
+    const m = location.pathname.match(/\/status\/(\d+)/);
+    if (!m) return false;
+    const time = article.querySelector('a[href*="/status/"] time');
+    const href = time ? time.closest('a').getAttribute('href') || '' : '';
+    return !href.endsWith('/status/' + m[1]);
+  }
+
+  // X marks ads with a small "Ad" label beside the author name, outside the post text.
+  function isAdTweet(article) {
+    for (const span of article.querySelectorAll('span')) {
+      if (span.children.length) continue;
+      const t = span.textContent.trim();
+      if ((t === 'Ad' || t === 'Promoted') && !span.closest(TWEET_TEXT_SELECTOR)) return true;
+    }
+    return false;
+  }
+
   let settings = { enabled: true, autoExpand: false };
   const widgetMap = new WeakMap();
   let sessionWidget = null;
@@ -65,6 +85,25 @@
     return textEl.innerText.trim();
   }
 
+  // A FeedCheck panel sits inside X's post, and X opens the post on any click in it. Keep clicks in the panel.
+  function makeWrapper() {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'fc-wrapper';
+    for (const ev of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup']) {
+      wrapper.addEventListener(ev, (e) => e.stopPropagation());
+    }
+    return wrapper;
+  }
+
+  // The post's own address and author, for cards saved to the canvas.
+  function extractPostMeta(tweetEl, text) {
+    const time = tweetEl.querySelector('a[href*="/status/"] time');
+    const href = time ? time.closest('a').getAttribute('href') : '';
+    const nameEl = tweetEl.querySelector('[data-testid="User-Name"]');
+    const author = nameEl ? nameEl.innerText.split('\n').filter(Boolean).slice(0, 2).join(' ') : '';
+    return { url: href ? `https://x.com${href}` : location.href, author, text };
+  }
+
   // ── Per-tweet widget creation ──────────────────────────────────────
 
   function createWidget(tweetEl) {
@@ -74,8 +113,7 @@
     const actionBar = tweetEl.querySelector(ACTION_BAR_SELECTOR);
     if (!actionBar) return;
 
-    const wrapper = document.createElement('div');
-    wrapper.className = 'fc-wrapper';
+    const wrapper = makeWrapper();
 
     // Loading state
     const loading = document.createElement('div');
@@ -109,7 +147,7 @@
         return;
       }
       if (response && response.data) {
-        const widget = new FeedCheckTweetWidget(wrapper, response.data);
+        const widget = new FeedCheckTweetWidget(wrapper, response.data, extractPostMeta(tweetEl, tweetText), safeRuntimeSendMessage);
         widgetMap.set(tweetEl, widget);
 
         // If auto-expand, open the detail
@@ -123,6 +161,29 @@
         showError(wrapper, 'No data — reload page');
       }
     });
+  }
+
+  // Ads are not analyzed or counted in the session: they only get a red pill.
+  function createAdWidget(tweetEl) {
+    const actionBar = tweetEl.querySelector(ACTION_BAR_SELECTOR);
+    if (!actionBar) return;
+
+    const wrapper = makeWrapper();
+    const box = document.createElement('div');
+    box.className = 'fc-tweet-widget fc-viewpoints fc-ad';
+    const label = document.createElement('span');
+    label.className = 'fc-vp-label';
+    label.textContent = 'Viewpoints';
+    const row = document.createElement('div');
+    row.className = 'fc-pill-row';
+    const pill = document.createElement('span');
+    pill.className = 'fc-vp-pill fc-vp-pill-ad';
+    pill.textContent = 'advertisement';
+    row.appendChild(pill);
+    box.appendChild(label);
+    box.appendChild(row);
+    wrapper.appendChild(box);
+    actionBar.parentNode.insertBefore(wrapper, actionBar.nextSibling);
   }
 
   function showError(container, message) {
@@ -157,6 +218,56 @@
     });
   }
 
+  // ── Finished canvas checks ─────────────────────────────────────────
+
+  const CHECK_WORDS = {
+    done: 'Check done', partial: 'Check done, with gaps', unfinished: 'Check could not finish',
+    failed: 'Check failed', stopped: 'Check stopped', gone: 'Check removed from the canvas', question: 'Check is waiting on you',
+  };
+
+  function showCheckNews() {
+    safeRuntimeSendMessage({ type: 'FEEDCHECK_CANVAS_NEWS' }, (response, err) => {
+      if (err || !response || !response.data) return;
+      response.data.forEach((n, i) => {
+        const toast = document.createElement('div');
+        toast.className = 'fc-check-toast';
+        toast.style.bottom = `${120 + i * 150}px`;
+        const head = document.createElement('div');
+        head.className = 'fc-check-head';
+        head.textContent = `${CHECK_WORDS[n.kind] || 'Check update'} · ${n.boardName}`;
+        const claim = document.createElement('div');
+        claim.className = 'fc-check-claim';
+        claim.textContent = n.claim;
+        toast.appendChild(head);
+        toast.appendChild(claim);
+        if (n.summary) {
+          const sum = document.createElement('div');
+          sum.className = 'fc-check-summary';
+          sum.textContent = n.summary.length > 220 ? `${n.summary.slice(0, 220)}…` : n.summary;
+          toast.appendChild(sum);
+        }
+        const row = document.createElement('div');
+        row.className = 'fc-check-actions';
+        const open = document.createElement('a');
+        open.className = 'fc-btn';
+        open.href = n.open;
+        open.target = '_blank';
+        open.rel = 'noopener';
+        open.textContent = 'Open board';
+        const close = document.createElement('button');
+        close.className = 'fc-btn fc-btn-quiet';
+        close.textContent = 'Close';
+        const remove = () => toast.parentNode && toast.parentNode.removeChild(toast);
+        close.addEventListener('click', remove);
+        open.addEventListener('click', remove);
+        row.appendChild(open);
+        row.appendChild(close);
+        toast.appendChild(row);
+        document.body.appendChild(toast);
+      });
+    });
+  }
+
   // ── Tweet processing ───────────────────────────────────────────────
 
   function processTweet(tweetEl) {
@@ -164,6 +275,11 @@
     tweetEl.setAttribute(PROCESSED_ATTR, 'true');
     if (!settings.enabled) return;
     if (isReplyTweet(tweetEl)) return;
+    if (isReplyOnPostPage(tweetEl)) return;
+    if (isAdTweet(tweetEl)) {
+      createAdWidget(tweetEl);
+      return;
+    }
     createWidget(tweetEl);
   }
 
@@ -228,6 +344,10 @@
 
     // Periodically refresh session widget (every 10s)
     setInterval(refreshSessionWidget, 10000);
+
+    // Finished canvas checks, shown while scrolling (every 10s)
+    showCheckNews();
+    setInterval(showCheckNews, 10000);
   }
 
   if (document.readyState === 'loading') {
