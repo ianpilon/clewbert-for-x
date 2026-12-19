@@ -118,6 +118,12 @@
       .slice(0, 2);
   }
 
+  // X's own "Paid partnership" label (a link under the post, outside its text): paid promotion, stated by X
+  function isPaidPartnership(tweetEl) {
+    return [...tweetEl.querySelectorAll('a span')].some(s => !s.children.length
+      && s.textContent.trim() === 'Paid partnership' && !s.closest(TWEET_TEXT_SELECTOR));
+  }
+
   // Your own posts and replies are not judged: you know what you meant.
   function isOwnPost(tweetEl) {
     const me = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]');
@@ -160,7 +166,14 @@
     actionBar.parentNode.insertBefore(wrapper, actionBar.nextSibling);
 
     // Fetch prediction
-    safeRuntimeSendMessage({ type: 'FEEDCHECK_PREDICT', tweetText, images: extractImages(tweetEl) }, (response, err) => {
+    const post = extractPostMeta(tweetEl, tweetText);
+    const paid = isPaidPartnership(tweetEl);
+    const doubt = {   // reasons a score may be off: the bars for this post are drawn faint
+      cut,
+      short: tweetText.split(/\s+/).length < 12,
+      video: !!tweetEl.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"]'),
+    };
+    safeRuntimeSendMessage({ type: 'FEEDCHECK_PREDICT', tweetText, images: extractImages(tweetEl), who: { author: post.author, handle: post.handle, url: post.url, paid } }, (response, err) => {
       // Remove loading
       if (loading.parentNode) loading.parentNode.removeChild(loading);
 
@@ -173,8 +186,10 @@
         return;
       }
       if (response && response.data) {
-        const post = extractPostMeta(tweetEl, tweetText);
-        const widget = new FeedCheckTweetWidget(wrapper, { ...response.data, cut }, post, safeRuntimeSendMessage);
+        const widget = new FeedCheckTweetWidget(wrapper, { ...response.data, cut, doubt, paid }, post, safeRuntimeSendMessage);
+        if (post.handle) {   // the account's promo history, once there is enough of it
+          safeRuntimeSendMessage({ type: 'FEEDCHECK_ACCOUNT', handle: post.handle }, (r) => { if (r && r.data) widget.setAccount(post.handle, r.data); });
+        }
         widgetMap.set(tweetEl, widget);
         widgetsByUrl.set(post.url, widget);
         applyCheckState(widget);

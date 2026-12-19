@@ -288,6 +288,23 @@
   cursor: pointer;
 }
 
+.fc-picker-new {
+  color: #00bfa5;
+  font-weight: 600;
+}
+
+.fc-picker-days {
+  float: right;
+  font-size: 10px;
+  color: rgba(150, 150, 158, 0.9);
+}
+
+.fc-picker-note {
+  font-size: 10px;
+  color: rgba(150, 150, 158, 0.9);
+  margin: -2px 0 4px;
+}
+
 .fc-picker-row:hover {
   background: rgba(0, 191, 165, 0.15);
 }
@@ -463,6 +480,62 @@
 .fc-btn-small {
   padding: 2px 8px;
   font-size: 10px;
+}
+
+.fc-minibars {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fc-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 38px;
+}
+
+.fc-mini-track {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.fc-mini-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.4s ease;
+}
+
+.fc-mini-label {
+  font-size: 8px;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  color: rgba(160, 160, 168, 0.85);
+}
+
+.fc-faint {
+  opacity: 0.35;
+}
+
+.fc-mini-pending .fc-mini-track {
+  animation: fc-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes fc-pulse {
+  50% { background: rgba(105, 219, 124, 0.25); }
+}
+
+.fc-account {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: rgba(150, 150, 158, 0.9);
+  white-space: nowrap;
+}
+
+.fc-account-promo {
+  color: #ff5c7a;
 }
 
 .fc-time-cost {

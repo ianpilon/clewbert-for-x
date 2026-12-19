@@ -24,19 +24,37 @@ class FeedCheckTweetWidget {
     // Root
     this.el = document.createElement('div');
     this.el.className = 'fc-tweet-widget';
+    // the scores, kept on the panel for the Signal / Promo test (2026-12-18): not shown yet
+    this.el.dataset.signal = d.substance != null ? d.substance : '';
+    this.el.dataset.promo = d.promo != null ? d.promo : '';
+    this.el.dataset.promoWhy = d.promo_why || '';
 
     // ── Compact row (always visible) ──
     const compact = document.createElement('div');
     compact.className = 'fc-compact';
     compact.addEventListener('click', () => this.toggle());
 
-    // Dot: green with real substance, amber with some, grey with little or when not judged
-    const dot = document.createElement('span');
-    dot.className = 'fc-stress-dot';
-    if (d.insufficient || substance < 0.2) dot.classList.add('fc-stress-unknown');
-    else if (substance >= 0.5) dot.classList.add('fc-stress-low');
-    else dot.classList.add('fc-stress-med');
-    compact.appendChild(dot);
+    // Three bars, read in a glance before any words: Signal, Promo, Fit (filled when the canvas answers).
+    // Faint when there is a reason to doubt the score, with the reason on hover.
+    const doubt = d.doubt || {};
+    const why = [
+      d.cut && 'judged on the part shown before Show more',
+      doubt.short && 'a very short post',
+      doubt.video && 'the video itself was not watched',
+      /heuristic/.test(d._source || '') && 'keyword mode',
+    ].filter(Boolean);
+    const bars = document.createElement('div');
+    bars.className = 'fc-minibars';
+    const keyword = /heuristic/.test(d._source || '');
+    this._signalBar = this._miniBar(bars, 'Signal', '#00bfa5', d.insufficient ? null : substance, why);
+    if (d.paid) {   // X marked it "Paid partnership": promo for certain, whatever the model thought
+      this._promoBar = this._miniBar(bars, 'Promo', '#ff1744', 1, []);
+      this._promoBar.box.title = 'Promo 100%: Paid partnership (marked by X)';
+    } else {
+      this._promoBar = this._miniBar(bars, 'Promo', '#ff1744', typeof d.promo === 'number' ? d.promo : null, keyword ? ['not judged in keyword mode'] : why);
+    }
+    this._fitBar = this._miniBar(bars, 'Fit', '#69db7c', null, []);
+    compact.appendChild(bars);
 
     // Verdict
     const verdict = document.createElement('span');
@@ -50,6 +68,10 @@ class FeedCheckTweetWidget {
     arrow.textContent = '\u25B2';
     compact.appendChild(arrow);
     this._arrow = arrow;
+
+    this._account = document.createElement('span');   // "62% promo over 14 posts", once there are 5 or more
+    this._account.className = 'fc-account';
+    compact.insertBefore(this._account, arrow);
 
     this.el.appendChild(compact);
 
@@ -149,23 +171,53 @@ class FeedCheckTweetWidget {
         list.textContent = (response && response.error) || (err && err.message) || 'Your boards could not be loaded.';
         return;
       }
-      const draw = () => {
-        const q = input.value.trim().toLowerCase();
-        const shown = q
-          ? boards.filter(b => b.name.toLowerCase().includes(q)).slice(0, 8)
-          : boards.filter(b => b.yours).slice(0, 5);
-        list.innerHTML = '';
+      const section = (title, rows, note) => {
         const head = document.createElement('div');
         head.className = 'fc-picker-head';
-        head.textContent = q ? (shown.length ? 'Matching boards' : 'No board has that name') : 'Your recent boards';
+        head.textContent = title;
         list.appendChild(head);
-        for (const b of shown) {
-          const row = document.createElement('button');
-          row.className = 'fc-picker-row';
-          row.textContent = b.name;
-          row.addEventListener('click', () => this._sendToBoard(b, check));
-          list.appendChild(row);
+        if (note) list.appendChild(Object.assign(document.createElement('div'), { className: 'fc-picker-note', textContent: note }));
+        for (const r of rows) list.appendChild(r);
+      };
+      const row = (b) => {
+        const r = document.createElement('button');
+        r.className = 'fc-picker-row';
+        r.textContent = b.name;
+        if (b.temp) {
+          const left = Math.max(0, Math.ceil((b.expires - Date.now()) / 864e5));
+          r.appendChild(Object.assign(document.createElement('span'), { className: 'fc-picker-days', textContent: left ? `${left} days left` : 'goes today' }));
         }
+        r.addEventListener('click', () => this._sendToBoard(b, check));
+        return r;
+      };
+      const draw = () => {
+        const q = input.value.trim().toLowerCase();
+        list.innerHTML = '';
+        if (q) {
+          const shown = boards.filter(b => b.name.toLowerCase().includes(q)).slice(0, 8);
+          section(shown.length ? 'Matching boards' : 'No board has that name', shown.map(row));
+          return;
+        }
+        if (check) {   // quick research starts disposable: a temporary board, kept only if you move it out
+          const fresh = document.createElement('button');
+          fresh.className = 'fc-picker-row fc-picker-new';
+          fresh.textContent = '+ New temporary board for this post';
+          fresh.addEventListener('click', () => {
+            fresh.disabled = true;
+            fresh.textContent = 'Making the board…';
+            const words = (this.data.claim || this.post.text || '').split(/\s+/).slice(0, 9).join(' ');
+            this.send({ type: 'FEEDCHECK_CANVAS_NEW_TEMP', name: `Check: ${words}` }, (r, err) => {
+              if (err || !r || r.error) {
+                fresh.textContent = `Not made: ${(r && r.error) || (err && err.message) || 'the canvas could not be reached'}`;
+                return;
+              }
+              this._sendToBoard(r.data, check);
+            });
+          });
+          const temps = boards.filter(b => b.temp).slice(0, 3).map(row);
+          section('Temporary', [fresh, ...temps], 'Deleted 7 days after it is made. Drag a board out of the Temporary space on your canvas to keep it.');
+        }
+        section('Your recent boards', boards.filter(b => b.yours && !b.temp).slice(0, 5).map(row));
       };
       input.addEventListener('input', draw);
       input.addEventListener('keydown', (e) => {   // Enter picks the first board shown, Escape closes
@@ -207,6 +259,43 @@ class FeedCheckTweetWidget {
     a.rel = 'noopener';
     a.textContent = name;
     this._status.appendChild(a);
+  }
+
+  // One small bar: label under it, empty track when there is no score, faint when doubtful
+  _miniBar(parent, label, color, value, doubts) {
+    const box = document.createElement('div');
+    box.className = 'fc-mini';
+    const track = document.createElement('div');
+    track.className = 'fc-mini-track';
+    const fill = document.createElement('div');
+    fill.className = 'fc-mini-fill';
+    fill.style.background = color;
+    track.appendChild(fill);
+    const name = document.createElement('span');
+    name.className = 'fc-mini-label';
+    name.textContent = label;
+    box.appendChild(track);
+    box.appendChild(name);
+    parent.appendChild(box);
+    const bar = { box, fill, label };
+    this._setMini(bar, value, doubts);
+    return bar;
+  }
+
+  _setMini(bar, value, doubts, note) {
+    const has = typeof value === 'number';
+    bar.fill.style.width = has ? `${Math.max(4, Math.round(value * 100))}%` : '0%';
+    bar.box.classList.toggle('fc-faint', !has || (doubts && doubts.length > 0));
+    bar.box.title = has
+      ? `${bar.label} ${Math.round(value * 100)}%${note ? `: ${note}` : ''}${doubts && doubts.length ? ` (faint: ${doubts.join(', ')})` : ''}`
+      : `${bar.label}: ${(doubts && doubts[0]) || 'no score yet'}`;
+  }
+
+  setAccount(handle, a) {
+    if (!a || a.posts < 5) return;
+    this._account.textContent = `${a.promoShare}% promo over ${a.posts} posts`;
+    this._account.title = `Of the ${a.posts} posts by @${handle} FeedCheck has judged, ${a.promoShare}% were mostly promotion`;
+    this._account.classList.toggle('fc-account-promo', a.promoShare >= 50);
   }
 
   // ── Board fits, remix, post idea, lead, signal ──
@@ -256,6 +345,13 @@ class FeedCheckTweetWidget {
     const slot = this._matchSlot;
     if (!slot) return;
     slot.innerHTML = '';
+    if (this._fitBar) {   // the Fit bar: best-fitting watched board
+      const top = m && m.fits && m.fits[0];
+      if (top) this._setMini(this._fitBar, top.fit, [], top.name);
+      else if (m && !m.pending && !m.noBoards && !m.error && !m.busy) this._setMini(this._fitBar, 0, [], 'fits none of your boards');
+      else this._setMini(this._fitBar, null, [m && m.pending ? 'matching…' : m && m.noBoards ? 'choose boards to watch' : 'not matched']);
+      this._fitBar.box.classList.toggle('fc-mini-pending', !!(m && m.pending));
+    }
     if (!m) return;
     if (m.pending) {
       const el = this._line('fc-match-quiet', 'Matching against the boards you watch…');

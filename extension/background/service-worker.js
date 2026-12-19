@@ -117,19 +117,23 @@ const CLAUDE_MODELS = [
   'claude-haiku-5-5',
 ];
 
-async function callClaudeDirect(tweetText, apiKey, images = []) {
+async function callClaudeDirect(tweetText, apiKey, images = [], who = {}) {
   const prompt = `You judge one post from X for a reader who wants real information, and who researches the big claims they read. Judge the whole meaning of the post, not single words. Any pictures attached come from the post: read text, charts and screenshots in them as part of the post.
 
 Return ONLY valid JSON, no other text.
 
 Format:
-{"substance":0.XX,"claim":"...","proof":"...","verdict":"One plain sentence, max 12 words"}
+{"substance":0.XX,"promo":0.XX,"promo_why":"...","claim":"...","proof":"...","verdict":"One plain sentence, max 12 words"}
 
 Rules:
 - substance: 0.0 to 1.0. How much specific, checkable information the post gives: facts, numbers, names, how something works, links to code, papers or data. A brag or an opinion with no specifics is low. Concrete facts still count when the tone is promotional.
+- promo: 0.0 to 1.0. How much the post is the author promoting their own product, service, course, newsletter, community or account, or fishing for engagement (reply, like or follow to get something; "DM me"; giveaways; "part 2 if this gets X likes"). 0 when the author shares information or an opinion without selling anything of their own. Sharing someone else's work is not promo. A founder announcing their own launch is promo, even when the product is interesting.
+- promo_why: at most 10 words naming what is being promoted, or empty when promo is under 0.3.
 - claim: the single most important claim in the post that someone could check, in plain words, max 25 words. Empty string when the post makes no checkable claim (a joke, an opinion, a feeling).
 - proof: what would show the claim is true, max 15 words, for example "the code repository and a run of the demo". Empty string when claim is empty.
 - verdict: is this post worth the reader's attention, and why, in plain words.
+
+Posted by: ${who.author || 'unknown'}${who.handle ? ` (@${who.handle})` : ''}. A name or handle that is a company, product or brand (for example ending in hq or app) usually means the post promotes it.
 
 Post: "${tweetText.replace(/"/g, '\\"').slice(0, 800)}"`;
 
@@ -276,8 +280,8 @@ function predictHeuristic(tweetText) {
 
 // ── Request processing ───────────────────────────────────────────────
 
-async function processRequest(tweetText, settings, images = []) {
-  const cacheKey = hashText(tweetText + '\n' + images.join('\n'));
+async function processRequest(tweetText, settings, images = [], who = {}) {
+  const cacheKey = hashText(tweetText + '\n' + images.join('\n') + '\n' + (who.handle || ''));
 
   if (memoryCache.has(cacheKey)) {
     return memoryCache.get(cacheKey);
@@ -293,7 +297,7 @@ async function processRequest(tweetText, settings, images = []) {
       result = await callCustomBackend(tweetText, endpoint);
     } else if (settings.apiKey) {
       console.log('[FeedCheck] Trying Claude direct with key:', settings.apiKey.slice(0, 10) + '...');
-      result = await callClaudeDirect(tweetText, settings.apiKey, images);
+      result = await callClaudeDirect(tweetText, settings.apiKey, images, who);
     } else {
       console.log('[FeedCheck] No API key or endpoint — using heuristic');
       result = predictHeuristic(tweetText);
@@ -318,9 +322,9 @@ async function processRequest(tweetText, settings, images = []) {
 
 function drainQueue() {
   while (requestQueue.length > 0 && inflightCount < MAX_CONCURRENT) {
-    const { tweetText, settings, images, resolve, reject } = requestQueue.shift();
+    const { tweetText, settings, images, who, resolve, reject } = requestQueue.shift();
     inflightCount++;
-    processRequest(tweetText, settings, images)
+    processRequest(tweetText, settings, images, who)
       .then(resolve)
       .catch(reject)
       .finally(() => {
@@ -330,9 +334,9 @@ function drainQueue() {
   }
 }
 
-function enqueueRequest(tweetText, settings, images = []) {
+function enqueueRequest(tweetText, settings, images = [], who = {}) {
   return new Promise((resolve, reject) => {
-    requestQueue.push({ tweetText, settings, images, resolve, reject });
+    requestQueue.push({ tweetText, settings, images, who, resolve, reject });
     drainQueue();
   });
 }
@@ -375,14 +379,23 @@ async function canvasFetch(path, options = {}) {
 
 let boardCache = { at: 0, boards: [] };
 
+let tempSpace = null;   // {space, days}: the canvas's Temporary space, where quick research boards go
+
+async function getTempSpace() {
+  if (!tempSpace) tempSpace = await canvasFetch('feed/temp');
+  return tempSpace;
+}
+
 async function canvasBoards() {
   if (Date.now() - boardCache.at < 5 * 60 * 1000 && boardCache.boards.length) return boardCache.boards;
-  const cards = await canvasFetch('boards?light=1');
+  const [cards, temp] = await Promise.all([canvasFetch('boards?light=1'), getTempSpace()]);
   const boards = (cards || []).filter(b => !b.archived).map(b => ({
     id: b.id,
     name: b.name || 'Untitled board',
     updated: b.updated || 0,
     yours: b.by !== 'agent' && b.by !== 'assistant',   // the canvas leaves agents' boards out of Recent; so does the picker
+    temp: b.space === temp.space,
+    expires: b.space === temp.space ? (b.created || 0) + temp.days * 864e5 : 0,
   }));
   boardCache = { at: Date.now(), boards };
   return boards;
@@ -390,6 +403,19 @@ async function canvasBoards() {
 
 async function boardLink(boardId) {
   return `${(await getCanvasSettings()).url.replace(/\/$/, '')}/#${boardId}`;
+}
+
+// A new board in the Temporary space, named after what it is for. -> {id, name, ...}
+async function newTempBoard(name) {
+  const temp = await getTempSpace();
+  const b = await canvasFetch('boards', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, space: temp.space }),
+  });
+  const board = { id: b.id, name: b.name, updated: b.updated, yours: true, temp: true, expires: (b.created || Date.now()) + temp.days * 864e5 };
+  boardCache.boards.unshift(board);
+  return board;
 }
 
 function checkTask(post) {
@@ -611,7 +637,7 @@ const EVENTS_KEEP_DAYS = 14;
 
 async function recordEvent(ev, postUrl) {
   const { feedcheck_events: events = [] } = await chrome.storage.local.get('feedcheck_events');
-  if (postUrl && ev.kind === 'match' && events.some(e => e.kind === 'match' && e.url === postUrl)) return;   // a post counts once
+  if (postUrl && events.some(e => e.kind === ev.kind && e.url === postUrl)) return;   // a post counts once per kind
   const cutoff = Date.now() - EVENTS_KEEP_DAYS * 864e5;
   const kept = events.filter(e => e.t >= cutoff).slice(-4000);
   kept.push({ ...ev, url: postUrl || ev.url || '', t: Date.now() });
@@ -674,7 +700,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ error: 'FeedCheck is disabled' });
           return;
         }
-        const result = await enqueueRequest(message.tweetText, settings, message.images || []);
+        const who = message.who || {};
+        const result = await enqueueRequest(message.tweetText, settings, message.images || [], who);
+        // each Claude-judged post counts once toward its account's promo history
+        if (who.handle && (who.paid || typeof result.promo === 'number')) {
+          await recordEvent({ kind: 'judge', handle: who.handle, promo: who.paid ? 1 : result.promo }, who.url);
+        }
         sendResponse({ data: result });
       } catch (err) {
         sendResponse({ error: err.message });
@@ -706,6 +737,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'FEEDCHECK_CANVAS_NEW_TEMP') {
+    newTempBoard(String(message.name || 'Quick research').slice(0, 120)).then(
+      (data) => sendResponse({ data }),
+      (e) => sendResponse({ error: e.message }),
+    );
+    return true;
+  }
+
   if (message.type === 'FEEDCHECK_CANVAS_SAVE') {
     canvasSave(message.boardId, message.post, !!message.check).then(
       (data) => sendResponse({ data }),
@@ -728,6 +767,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     getWatch().then(async (w) => {
       await chrome.storage.local.set({ feedcheck_watch: { ...w, ...message.watch } });
       sendResponse({ data: true });
+    });
+    return true;
+  }
+
+  if (message.type === 'FEEDCHECK_ACCOUNT') {   // this account's promo history: share of its judged posts that were mostly promo
+    chrome.storage.local.get('feedcheck_events').then(({ feedcheck_events: events = [] }) => {
+      const mine = events.filter(e => e.kind === 'judge' && e.handle && e.handle.toLowerCase() === String(message.handle || '').toLowerCase());
+      const promo = mine.filter(e => e.promo >= 0.5).length;
+      sendResponse({ data: { posts: mine.length, promoShare: mine.length ? Math.round((promo / mine.length) * 100) : 0 } });
     });
     return true;
   }
