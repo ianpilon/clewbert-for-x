@@ -440,6 +440,10 @@
   color: #00bfa5;
 }
 
+.fc-dash-checks {
+  padding: 0 14px 10px;   /* lined up with the session numbers above */
+}
+
 .fc-dash-checks-title {
   font-size: 10px;
   font-weight: 600;

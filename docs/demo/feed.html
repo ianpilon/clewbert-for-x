@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FeedCheck demo: synthetic posts</title>
+<!--
+  Renders FeedCheck's real panel code and styles (../../extension/content/) on made-up posts, for README screenshots.
+  Every post, account and board here is synthetic example data. Serve the repo root over http and open
+  /docs/demo/feed.html?view=feed | work | result | meter
+-->
+<link rel="stylesheet" href="../../extension/content/content.css">
+<style>
+  body { margin: 0; background: #000; color: #e7e9ea; font: 15px/1.4 -apple-system, "Segoe UI", sans-serif; }
+  .col { width: 600px; margin: 0 auto; border-left: 1px solid #2f3336; border-right: 1px solid #2f3336; min-height: 100vh; }
+  .post { display: flex; gap: 12px; padding: 14px 16px 10px; border-bottom: 1px solid #2f3336; }
+  .av { width: 40px; height: 40px; border-radius: 50%; flex: none; }
+  .body { flex: 1; min-width: 0; }
+  .who b { color: #e7e9ea; } .who span { color: #71767b; }
+  .text { margin: 2px 0 8px; white-space: pre-wrap; }
+  .bar { display: flex; justify-content: space-between; color: #71767b; font-size: 13px; padding: 4px 0; max-width: 420px; }
+  .paid { color: #71767b; font-size: 13px; margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="col" id="col"></div>
+<script>
+  // Stand-ins for Chrome's extension calls: synthetic boards, saved prompts and nothing sent anywhere
+  const BOARDS = [
+    { id: 't1', name: 'X: Compare cheap sensor kits for the campus pilot', temp: true, yours: true, expires: Date.now() + 5 * 864e5 },
+    { id: 'b1', name: 'Food-safety sensors pilot', yours: true },
+    { id: 'b2', name: 'Post ideas', yours: true },
+    { id: 'b3', name: 'Competitors and pricing', yours: true },
+    { id: 'b4', name: 'Leads', yours: true },
+  ];
+  window.chrome = { storage: { local: { get: (k, cb) => cb({ feedcheck_prompts: [{ label: 'Draft a LinkedIn post', text: 'Draft a LinkedIn post for small business owners from this.' }] }), set: () => {} } } };
+  const send = (msg, cb) => setTimeout(() => cb(msg.type === 'FEEDCHECK_CANVAS_BOARDS' ? { data: BOARDS } : { data: null }), 10);
+</script>
+<script src="../../extension/content/tweet-widget.js"></script>
+<script src="../../extension/content/session-widget.js"></script>
+<script>
+  const view = new URLSearchParams(location.search).get('view') || 'feed';
+  const col = document.getElementById('col');
+  const colors = ['#5b8def', '#e8a23a', '#7c5cff', '#3aa876'];
+
+  function post(p, i) {
+    const el = document.createElement('div');
+    el.className = 'post';
+    el.innerHTML = `<div class="av" style="background:${colors[i % 4]}"></div><div class="body">
+      <div class="who"><b>${p.name}</b> <span>@${p.handle} · ${p.age}</span></div>
+      <div class="text"></div>${p.paid ? '<div class="paid">↗ Paid partnership</div>' : ''}
+      <div class="bar"><span>💬 ${p.r}</span><span>🔁 ${p.rt}</span><span>♡ ${p.l}</span><span>⎘</span></div>
+      <div class="slot"></div></div>`;
+    el.querySelector('.text').textContent = p.text;
+    col.appendChild(el);
+    const wrap = document.createElement('div');
+    wrap.className = 'fc-wrapper';
+    el.querySelector('.slot').appendChild(wrap);
+    const w = new FeedCheckTweetWidget(wrap, p.data, { url: `https://x.com/${p.handle}/status/${i}`, author: p.name, handle: p.handle, text: p.text }, send);
+    if (p.match) w.setMatch(p.match);
+    if (p.account) w.setAccount(p.handle, p.account);
+    if (!p.open) w.toggle();
+    return w;
+  }
+
+  const sensor = {
+    name: 'Maya Builds', handle: 'mayabuilds', age: '3h', r: 41, rt: 88, l: 612,
+    text: 'Built a $40 temperature sensor for our walk-in cooler: an ESP32, one probe, LoRa to a gateway, and a text to my phone when it goes over 4°C. Parts list and code are on GitHub.',
+    data: { substance: 0.75, promo: 0.05, verdict: 'Worth a look: a concrete, cheap build with parts and code.', claim: 'A $40 ESP32 and LoRa sensor can watch a walk-in cooler and text an alert above 4°C.', proof: 'The GitHub code and parts list, and a run of the alert.', time_cost_seconds: 9, _source: 'claude (claude-haiku-5-5)' },
+    match: { fits: [{ board: 'b1', name: 'Food-safety sensors pilot', fit: 0.82, why: 'A cheap cooler sensor, exactly the hardware the pilot needs' }],
+      remix: 'Use the $40 build as the low-cost option in the pilot proposal.', post_idea: 'What small shops can monitor today for under $50.', lead: '', signal: 'Do-it-yourself sensors undercut commercial monitoring prices.',
+      dest: { ideas: { id: 'b2', name: 'Post ideas' }, signals: { id: 'b3', name: 'Competitors and pricing' } } },
+  };
+  const pitch = {
+    name: 'GrowthStack', handle: 'growthstackhq', age: '5h', r: 12, rt: 9, l: 70, paid: true,
+    text: 'Stop wasting hours on outreach. GrowthStack books 30 meetings a month on autopilot. 🔥 Reply "STACK" and I\'ll send you free access 👇',
+    data: { substance: 0.1, promo: 0.9, paid: true, verdict: 'Skip it: a product pitch with a reply-to-get offer.', time_cost_seconds: 5, _source: 'claude (claude-haiku-5-5)' },
+    match: { fits: [], remix: '', post_idea: '', lead: '', signal: '' }, account: { posts: 14, promoShare: 86 },
+  };
+  const owner = {
+    name: 'Dan Ruiz', handle: 'danruizplumbing', age: '1h', r: 23, rt: 4, l: 140,
+    text: 'Running a 12-truck plumbing shop and I still lose half my day answering the same questions from techs about past jobs. Is there anything that actually remembers our job history?',
+    data: { substance: 0.35, promo: 0, verdict: 'An owner describing a real, specific day-to-day problem.', time_cost_seconds: 7, _source: 'claude (claude-haiku-5-5)' },
+    match: { fits: [{ board: 'b4', name: 'Leads', fit: 0.6, why: 'A shop owner with the problem you solve' }], remix: '',
+      post_idea: 'Ask owners: what question do your techs ask you most?', lead: 'Runs a 12-truck shop and loses half a day to repeat questions.', signal: '',
+      dest: { ideas: { id: 'b2', name: 'Post ideas' }, leads: { id: 'b4', name: 'Leads' } } },
+  };
+  const joke = {
+    name: 'Sam', handle: 'samtyping', age: '2h', r: 3, rt: 0, l: 19, text: 'Happy Friday everyone, coffee number three ☕',
+    data: { substance: 0.02, promo: 0, verdict: 'Skip it: a passing hello with nothing to use.', time_cost_seconds: 3, _source: 'claude (claude-haiku-5-5)' },
+    match: { fits: [], remix: '', post_idea: '', lead: '', signal: '' },
+  };
+
+  if (view === 'feed') {
+    post({ ...sensor, open: true }, 0);
+    post(pitch, 1);
+    post(joke, 3);
+  } else if (view === 'work') {
+    const w = post({ ...sensor, open: true }, 0);
+    w._openComposer();
+    setTimeout(() => {
+      const p = document.querySelector('.fc-prompt');
+      p.value = 'Compare this with the two sensor kits already on the board, and list what the pilot would need to change.';
+    }, 50);
+  } else if (view === 'result') {
+    const w = post({ ...owner, open: true }, 2);
+    w.setCheck({ kind: 'done', word: 'Done', verdict: '', boardName: 'Leads', open: '#',
+      summary: 'Dan Ruiz runs a 12-truck plumbing business. In replies he says his office manager keeps job notes in a spreadsheet and techs call him from site. Good fit for a short assessment: the problem is repeat questions about past jobs, and he is asking for a tool. Next step: a reply that names the problem in his words, no pitch.' });
+    w.showResult();
+  } else if (view === 'meter') {
+    post(sensor, 0); post(pitch, 1); post(owner, 2);
+    const m = new FeedCheckSessionWidget();
+    m.update({ tweetCount: 46, substanceShare: 22, timeSpent: 410, startTime: Date.now() - 38 * 60000 });
+    m.setChecks({
+      running: [{ claim: 'Compare this with the two sensor kits already on the board', boardName: 'X: Compare cheap sensor kits for the campus pilot' }],
+      done: [{ claim: 'A $40 ESP32 and LoRa sensor can watch a walk-in cooler and text an alert above 4°C.', status: 'done', verdict: 'Holds up', boardName: 'Food-safety sensors pilot', ended: Date.now() }],
+    }, { done: 'Done' }, () => {});
+    m._toggleDashboard();
+  }
+</script>
+</body>
+</html>
