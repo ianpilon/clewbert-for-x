@@ -418,6 +418,14 @@ async function newTempBoard(name) {
   return board;
 }
 
+// Your own request, in your words, with the post it is about. A fact-check keeps the fixed wording that asks for a verdict.
+function workTask(post) {
+  if (post.factcheck || !post.task) return checkTask(post);
+  return `${post.task}\n\nThis is about a post on X by ${post.author || 'someone'} (${post.url}): "${(post.text || '').slice(0, 1500)}"` +
+    (post.claim ? `\nThe claim it makes: ${post.claim}` : '') +
+    `\nThe post and its link are on the selected note and link card.`;
+}
+
 function checkTask(post) {
   return `Check this claim from a post on X: "${post.claim}".` +
     (post.proof ? ` What would prove it: ${post.proof}.` : '') +
@@ -509,16 +517,17 @@ async function canvasSave(boardId, post, check) {
   });
 
   const open = await boardLink(boardId);
-  await recordEvent({ kind: 'save', handle: post.handle || '', board: boardId, boardName: meta.name, what: check ? 'check' : (post.what || 'post') });
+  await recordEvent({ kind: 'save', handle: post.handle || '', board: boardId, boardName: meta.name, what: post.what || (check ? 'check' : 'post') });
   if (!check) return { boardName: meta.name, link: open };
 
   const started = await canvasFetch(`agents/${boardId}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ task: checkTask(post), selected: [link.id, note.id], mode: 'team' }),
+    body: JSON.stringify({ task: workTask(post), selected: [link.id, note.id], mode: 'team' }),
   });
   const { feedcheck_checks: checks = [] } = await chrome.storage.local.get('feedcheck_checks');
-  checks.push({ run: started.run, boardId, boardName: meta.name, claim: post.claim, postUrl: post.url, open, started: Date.now() });
+  const label = post.task && !post.factcheck ? post.task.split(/\s+/).slice(0, 14).join(' ') : post.claim;   // what the list and notes show
+  checks.push({ run: started.run, boardId, boardName: meta.name, claim: label, factcheck: !post.task || !!post.factcheck, postUrl: post.url, open, started: Date.now() });
   await chrome.storage.local.set({ feedcheck_checks: checks });
   await updateCheckBadge(checks);
   chrome.alarms.create('feedcheck-checks', { periodInMinutes: CHECK_POLL_MINUTES });
@@ -558,7 +567,7 @@ async function pollChecks() {
     const r = byId.get(c.run);
     if (!r || CHECK_ENDED.includes(r.status)) {
       const summary = r ? (r.summary || r.step || '') : '';
-      done.push({ ...c, status: r ? r.status : 'gone', summary, verdict: verdictOf(summary), ended: Date.now(), shown: false });
+      done.push({ ...c, status: r ? r.status : 'gone', summary, verdict: c.factcheck ? verdictOf(summary) : '', ended: Date.now(), shown: false });
     } else {
       still.push({ ...c, question: r.status === 'waiting' ? (r.question || 'The agent has a question for you.') : '' });
     }

@@ -160,7 +160,7 @@ class FeedCheckSessionWidget {
       this._checksChip.appendChild(Object.assign(document.createElement('span'), { className: 'fc-spinner' }));
     }
     const label = document.createElement('span');
-    label.textContent = running.length ? `${running.length} checking` : fresh ? `${fresh} done` : 'Checks';
+    label.textContent = running.length ? `${running.length} working` : fresh ? `${fresh} done` : 'Jobs';
     this._checksChip.appendChild(label);
     this._checksChip.classList.toggle('fc-checks-done', !running.length && fresh > 0);
 
@@ -168,7 +168,7 @@ class FeedCheckSessionWidget {
     if (!running.length && !done.length) return;
     const title = document.createElement('div');
     title.className = 'fc-dash-checks-title';
-    title.textContent = 'Checks on your canvas';
+    title.textContent = 'Work on your canvas';
     this._checksEl.appendChild(title);
     const row = (claim, line, button) => {
       const r = document.createElement('div');
@@ -185,14 +185,14 @@ class FeedCheckSessionWidget {
       this._checksEl.appendChild(r);
     };
     for (const c of running) {
-      row(c.claim, c.question ? `Waiting on your answer, on ${c.boardName}` : `Checking on ${c.boardName}…`, null);
+      row(c.claim, c.question ? `Waiting on your answer, on ${c.boardName}` : `Working on ${c.boardName}…`, null);
     }
     for (const d of done) {
       const b = document.createElement('button');
       b.className = 'fc-btn';
       b.textContent = 'View result';
       b.addEventListener('click', (e) => { e.stopPropagation(); viewResult(d.postUrl); });
-      row(d.claim, `${words[d.status] || 'Check ended'}${d.verdict ? `: ${d.verdict}` : ''} · ${d.boardName}`, b);
+      row(d.claim, `${words[d.status] || 'Ended'}${d.verdict ? `: ${d.verdict}` : ''} · ${d.boardName}`, b);
     }
   }
 

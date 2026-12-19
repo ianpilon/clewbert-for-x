@@ -305,6 +305,42 @@
   margin: -2px 0 4px;
 }
 
+.fc-prompt {
+  resize: vertical;
+  min-height: 56px;
+  line-height: 1.4;
+}
+
+.fc-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.fc-quick-label {
+  font-size: 10px;
+  color: rgba(150, 150, 158, 0.9);
+}
+
+.fc-quick-x {
+  margin-left: 6px;
+  opacity: 0.6;
+}
+
+.fc-picker-chosen {
+  background: rgba(0, 191, 165, 0.18);
+  color: #00bfa5;
+}
+
+.fc-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
 .fc-picker-row:hover {
   background: rgba(0, 191, 165, 0.15);
 }

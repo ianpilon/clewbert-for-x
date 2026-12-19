@@ -100,32 +100,25 @@ class FeedCheckTweetWidget {
         }
       }
 
-      // Canvas actions: Check it (when there is a claim) and Save
-      if (this.send) {
-        const actions = document.createElement('div');
-        actions.className = 'fc-actions';
-        if (d.claim) {
-          const check = document.createElement('button');
-          check.className = 'fc-btn';
-          check.textContent = 'Check it';
-          check.addEventListener('click', (e) => { e.stopPropagation(); this._openPicker(true); });
-          actions.appendChild(check);
-          this._checkBtn = check;
-        }
-        const save = document.createElement('button');
-        save.className = 'fc-btn fc-btn-quiet';
-        save.textContent = 'Save to a board';
-        save.addEventListener('click', (e) => { e.stopPropagation(); this._openPicker(false); });
-        actions.appendChild(save);
-        this._status = document.createElement('span');
-        this._status.className = 'fc-action-status';
-        actions.appendChild(this._status);
-        detail.appendChild(actions);
-        this._pickerSlot = document.createElement('div');
-        detail.appendChild(this._pickerSlot);
-        this._resultSlot = document.createElement('div');
-        detail.appendChild(this._resultSlot);
-      }
+    }
+
+    // Canvas actions: Work with this (your prompt, Fact-check, saved prompts, a board, send or just save)
+    if (this.send) {
+      const actions = document.createElement('div');
+      actions.className = 'fc-actions';
+      const work = document.createElement('button');
+      work.className = 'fc-btn';
+      work.textContent = 'Work with this';
+      work.addEventListener('click', (e) => { e.stopPropagation(); this._openComposer(); });
+      actions.appendChild(work);
+      this._status = document.createElement('span');
+      this._status.className = 'fc-action-status';
+      actions.appendChild(this._status);
+      detail.appendChild(actions);
+      this._pickerSlot = document.createElement('div');
+      detail.appendChild(this._pickerSlot);
+      this._resultSlot = document.createElement('div');
+      detail.appendChild(this._resultSlot);
     }
 
     // Time cost + source
@@ -141,7 +134,7 @@ class FeedCheckTweetWidget {
   }
 
   // A board picker inside the panel: the 5 boards you changed last, or every board matching what you type.
-  _openPicker(check, opts) {
+  _openPicker(opts) {
     this._pickOpts = opts || null;   // {extra, what} when saving a post idea, lead or signal
     const slot = this._pickerSlot;
     if (slot.firstChild) { slot.innerHTML = ''; return; }   // a second click closes it
@@ -149,7 +142,7 @@ class FeedCheckTweetWidget {
     box.className = 'fc-picker';
     const title = document.createElement('div');
     title.className = 'fc-picker-title';
-    title.textContent = check ? 'Check this claim on which board?' : 'Save this post to which board?';
+    title.textContent = 'Save this post to which board?';
     const input = document.createElement('input');
     input.className = 'fc-picker-search';
     input.placeholder = 'Search all boards';
@@ -187,7 +180,7 @@ class FeedCheckTweetWidget {
           const left = Math.max(0, Math.ceil((b.expires - Date.now()) / 864e5));
           r.appendChild(Object.assign(document.createElement('span'), { className: 'fc-picker-days', textContent: left ? `${left} days left` : 'goes today' }));
         }
-        r.addEventListener('click', () => this._sendToBoard(b, check));
+        r.addEventListener('click', () => this._sendToBoard(b));
         return r;
       };
       const draw = () => {
@@ -197,25 +190,6 @@ class FeedCheckTweetWidget {
           const shown = boards.filter(b => b.name.toLowerCase().includes(q)).slice(0, 8);
           section(shown.length ? 'Matching boards' : 'No board has that name', shown.map(row));
           return;
-        }
-        if (check) {   // quick research starts disposable: a temporary board, kept only if you move it out
-          const fresh = document.createElement('button');
-          fresh.className = 'fc-picker-row fc-picker-new';
-          fresh.textContent = '+ New temporary board for this post';
-          fresh.addEventListener('click', () => {
-            fresh.disabled = true;
-            fresh.textContent = 'Making the board…';
-            const words = (this.data.claim || this.post.text || '').split(/\s+/).slice(0, 9).join(' ');
-            this.send({ type: 'FEEDCHECK_CANVAS_NEW_TEMP', name: `Check: ${words}` }, (r, err) => {
-              if (err || !r || r.error) {
-                fresh.textContent = `Not made: ${(r && r.error) || (err && err.message) || 'the canvas could not be reached'}`;
-                return;
-              }
-              this._sendToBoard(r.data, check);
-            });
-          });
-          const temps = boards.filter(b => b.temp).slice(0, 3).map(row);
-          section('Temporary', [fresh, ...temps], 'Deleted 7 days after it is made. Drag a board out of the Temporary space on your canvas to keep it.');
         }
         section('Your recent boards', boards.filter(b => b.yours && !b.temp).slice(0, 5).map(row));
       };
@@ -228,24 +202,201 @@ class FeedCheckTweetWidget {
     });
   }
 
-  _sendToBoard(board, check) {
+  // ── Work with this: tell the canvas what to do with the post ──
+
+  _openComposer() {
+    const slot = this._pickerSlot;
+    if (slot.firstChild) { slot.innerHTML = ''; return; }   // a second click closes it
+    const box = document.createElement('div');
+    box.className = 'fc-picker fc-composer';
+    box.addEventListener('click', (e) => e.stopPropagation());
+    const keep = (el) => { for (const ev of ['keydown', 'keyup', 'keypress']) el.addEventListener(ev, (e) => e.stopPropagation()); };   // X reacts to single keys
+
+    const title = document.createElement('div');
+    title.className = 'fc-picker-title';
+    title.textContent = 'What should the canvas do with this post?';
+    const prompt = document.createElement('textarea');
+    prompt.className = 'fc-picker-search fc-prompt';
+    prompt.rows = 3;
+    prompt.placeholder = 'Optional. For example: turn this into a LinkedIn post for SMB owners. Leave empty to just save it.';
+    keep(prompt);
+
+    // Quick buttons: Fact-check, then your saved prompts
+    const quick = document.createElement('div');
+    quick.className = 'fc-quick';
+    const fill = (text) => { prompt.value = text; prompt.focus(); };
+    const factText = 'Fact-check the claim in this post' + (this.data.claim ? `: "${this.data.claim}"` : '') + '.';
+    const quickBtn = (label, text, onRemove) => {
+      const b = document.createElement('button');
+      b.className = 'fc-btn fc-btn-quiet fc-btn-small';
+      b.textContent = label;
+      b.title = text;
+      b.addEventListener('click', () => { fill(text); this._factCheck = label === 'Fact-check'; });
+      if (onRemove) {
+        const x = document.createElement('span');
+        x.className = 'fc-quick-x';
+        x.textContent = '×';
+        x.title = 'Remove this button';
+        x.addEventListener('click', (e) => { e.stopPropagation(); onRemove(); });
+        b.appendChild(x);
+      }
+      return b;
+    };
+    const drawQuick = (saved) => {
+      quick.innerHTML = '';
+      quick.appendChild(Object.assign(document.createElement('span'), { className: 'fc-quick-label', textContent: 'Quick:' }));
+      quick.appendChild(quickBtn('Fact-check', factText));
+      saved.forEach((p, i) => quick.appendChild(quickBtn(p.label, p.text, () => {
+        saved.splice(i, 1);
+        chrome.storage.local.set({ feedcheck_prompts: saved });
+        drawQuick(saved);
+      })));
+      const add = document.createElement('button');
+      add.className = 'fc-btn fc-btn-quiet fc-btn-small';
+      add.textContent = '+ Save this prompt as a button';
+      add.addEventListener('click', () => {
+        const text = prompt.value.trim();
+        if (!text) { prompt.placeholder = 'Write the prompt first, then save it as a button.'; prompt.focus(); return; }
+        saved.push({ label: text.split(/\s+/).slice(0, 4).join(' '), text });
+        chrome.storage.local.set({ feedcheck_prompts: saved });
+        drawQuick(saved);
+      });
+      quick.appendChild(add);
+    };
+    chrome.storage.local.get('feedcheck_prompts', ({ feedcheck_prompts: saved = [] }) => drawQuick(saved));
+    prompt.addEventListener('input', () => { if (prompt.value !== factText) this._factCheck = false; });
+
+    // Board: a new temporary board unless you pick another
+    const boardHead = document.createElement('div');
+    boardHead.className = 'fc-picker-head';
+    boardHead.textContent = 'Board';
+    const search = document.createElement('input');
+    search.className = 'fc-picker-search';
+    search.placeholder = 'Search all boards';
+    keep(search);
+    const list = document.createElement('div');
+    list.className = 'fc-picker-list';
+    list.textContent = 'Loading your boards…';
+    let chosen = { newTemp: true };
+
+    // Send or just save
+    const row = document.createElement('div');
+    row.className = 'fc-composer-actions';
+    const justSave = document.createElement('button');
+    justSave.className = 'fc-btn fc-btn-quiet';
+    justSave.textContent = 'Just save it';
+    const sendBtn = document.createElement('button');
+    sendBtn.className = 'fc-btn';
+    sendBtn.textContent = 'Send to the canvas';
+    row.appendChild(justSave);
+    row.appendChild(sendBtn);
+
+    box.appendChild(title);
+    box.appendChild(prompt);
+    box.appendChild(quick);
+    box.appendChild(boardHead);
+    box.appendChild(search);
+    box.appendChild(list);
+    box.appendChild(row);
+    slot.appendChild(box);
+    prompt.focus();
+
+    const go = (run) => {
+      const text = prompt.value.trim();
+      if (run && !text) { prompt.placeholder = 'Write what you want done, or press Just save it.'; prompt.focus(); return; }
+      this._work(chosen, run ? text : '', run, text);
+    };
+    sendBtn.addEventListener('click', () => go(true));
+    justSave.addEventListener('click', () => go(false));
+    prompt.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(true); }
+      if (e.key === 'Escape') slot.innerHTML = '';
+    });
+
+    this.send({ type: 'FEEDCHECK_CANVAS_BOARDS' }, (response, err) => {
+      const boards = response && response.data;
+      if (err || !boards) {
+        list.textContent = (response && response.error) || (err && err.message) || 'Your boards could not be loaded.';
+        return;
+      }
+      const option = (label, sel, onPick, note) => {
+        const r = document.createElement('button');
+        r.className = 'fc-picker-row' + (sel ? ' fc-picker-chosen' : '');
+        r.textContent = label;
+        if (note) r.appendChild(Object.assign(document.createElement('span'), { className: 'fc-picker-days', textContent: note }));
+        r.addEventListener('click', () => { onPick(); draw(); });
+        return r;
+      };
+      const daysLeft = (b) => { const n = Math.max(0, Math.ceil((b.expires - Date.now()) / 864e5)); return n ? `${n} days left` : 'goes today'; };
+      const draw = () => {
+        const q = search.value.trim().toLowerCase();
+        list.innerHTML = '';
+        const add = (el) => list.appendChild(el);
+        const isChosen = (b) => chosen.id === b.id;
+        if (q) {
+          const shown = boards.filter(b => b.name.toLowerCase().includes(q)).slice(0, 8);
+          if (!shown.length) add(Object.assign(document.createElement('div'), { className: 'fc-picker-note', textContent: 'No board has that name.' }));
+          for (const b of shown) add(option(b.name, isChosen(b), () => { chosen = b; }, b.temp ? daysLeft(b) : ''));
+          return;
+        }
+        add(Object.assign(document.createElement('div'), { className: 'fc-picker-note', textContent: 'Temporary boards are deleted 7 days after they are made. Drag one out of the Temporary space on your canvas to keep it.' }));
+        add(option('+ New temporary board', !!chosen.newTemp, () => { chosen = { newTemp: true }; }));
+        for (const b of boards.filter(x => x.temp).slice(0, 3)) add(option(b.name, isChosen(b), () => { chosen = b; }, daysLeft(b)));
+        for (const b of boards.filter(x => x.yours && !x.temp).slice(0, 5)) add(option(b.name, isChosen(b), () => { chosen = b; }));
+      };
+      search.addEventListener('input', draw);
+      draw();
+    });
+  }
+
+  // Puts the post on the chosen board (making a temporary one first if asked), and with run, starts the job there
+  _work(chosen, task, run, typed) {
     this._pickerSlot.innerHTML = '';
-    this._status.textContent = check ? `Starting a check on ${board.name}…` : `Saving to ${board.name}…`;
+    const fact = run && this._factCheck;
+    const post = {
+      ...this.post, claim: this.data.claim || '', proof: this.data.proof || '',
+      task: run ? task : '', factcheck: fact,
+      extra: typed ? `Your note: ${typed}` : '', what: run ? (fact ? 'check' : 'job') : 'post',
+    };
+    const withBoard = (board) => {
+      this._status.classList.remove('fc-action-error');
+      this._status.textContent = run ? `Starting on ${board.name}…` : `Saving to ${board.name}…`;
+      this.send({ type: 'FEEDCHECK_CANVAS_SAVE', boardId: board.id, post, check: run }, (response, err) => {
+        if (err || !response || response.error) {
+          this._status.textContent = (response && response.error) || (err && err.message) || 'Not sent: the canvas could not be reached.';
+          this._status.classList.add('fc-action-error');
+          return;
+        }
+        if (run) this.setCheck({ kind: 'running', boardName: response.data.boardName, open: response.data.link });
+        else this._setStatusLink('Saved to ', response.data.boardName, response.data.link);
+      });
+    };
+    if (!chosen.newTemp) { withBoard(chosen); return; }
+    const words = (typed || this.data.claim || this.post.text || '').split(/\s+/).slice(0, 8).join(' ');
+    this._status.textContent = 'Making a temporary board…';
+    this.send({ type: 'FEEDCHECK_CANVAS_NEW_TEMP', name: `${fact ? 'Check' : 'X'}: ${words}` }, (r, err) => {
+      if (err || !r || r.error) {
+        this._status.textContent = `Not made: ${(r && r.error) || (err && err.message) || 'the canvas could not be reached'}`;
+        this._status.classList.add('fc-action-error');
+        return;
+      }
+      withBoard(r.data);
+    });
+  }
+
+  _sendToBoard(board) {   // the save-only picker (Add to a board): no job is started
+    this._pickerSlot.innerHTML = '';
+    this._status.textContent = `Saving to ${board.name}…`;
     const o = this._pickOpts || {};
     const post = { ...this.post, claim: this.data.claim || '', proof: this.data.proof || '', extra: o.extra || '', what: o.what || 'post' };
-    this.send({ type: 'FEEDCHECK_CANVAS_SAVE', boardId: board.id, post, check }, (response, err) => {
+    this.send({ type: 'FEEDCHECK_CANVAS_SAVE', boardId: board.id, post, check: false }, (response, err) => {
       if (err || !response || response.error) {
         this._status.textContent = (response && response.error) || (err && err.message) || 'Not saved: the canvas could not be reached.';
         this._status.classList.add('fc-action-error');
         return;
       }
       this._status.classList.remove('fc-action-error');
-      if (check) {
-        this._status.textContent = '';
-        this.setCheck({ kind: 'running', boardName: response.data.boardName, open: response.data.link });
-      } else {
-        this._setStatusLink('Saved to ', response.data.boardName, response.data.link);
-      }
+      this._setStatusLink('Saved to ', response.data.boardName, response.data.link);
     });
   }
 
@@ -315,7 +466,7 @@ class FeedCheckTweetWidget {
     b.textContent = board ? `Add to ${board.name}` : 'Add to a board';
     b.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!board) { this._openPicker(false, { extra, what }); return; }
+      if (!board) { this._openPicker({ extra, what }); return; }
       b.disabled = true;
       b.textContent = `Adding to ${board.name}…`;
       const post = { ...this.post, claim: this.data.claim || '', proof: this.data.proof || '', extra, what };
@@ -409,10 +560,9 @@ class FeedCheckTweetWidget {
   setCheck(c) {
     this._check = c;
     if (!this._status) return;
-    if (this._checkBtn && this._checkBtn.parentNode) this._checkBtn.parentNode.removeChild(this._checkBtn);
     this._status.classList.remove('fc-action-error');
     if (c.kind === 'running') {
-      this._setStatusLink('Checking on ', c.boardName, c.open);
+      this._setStatusLink('Working on ', c.boardName, c.open);
       this._status.insertBefore(Object.assign(document.createElement('span'), { className: 'fc-spinner' }), this._status.firstChild);
     } else if (c.kind === 'waiting') {
       this._setStatusLink('The check is waiting on your answer: ', `open ${c.boardName}`, c.open);
@@ -420,7 +570,7 @@ class FeedCheckTweetWidget {
       this._status.textContent = '';
       const view = document.createElement('button');
       view.className = 'fc-btn';
-      view.textContent = `${c.verdict || c.word || 'Checked'} · View result`;
+      view.textContent = `${c.verdict || c.word || 'Done'} · View result`;
       view.addEventListener('click', () => this.showResult());
       this._status.appendChild(view);
     }
@@ -438,7 +588,7 @@ class FeedCheckTweetWidget {
     box.className = 'fc-result';
     const head = document.createElement('div');
     head.className = 'fc-result-head';
-    head.textContent = `${c.word || 'Check done'}${c.verdict ? `: ${c.verdict}` : ''}`;
+    head.textContent = `${c.word || 'Done'}${c.verdict ? `: ${c.verdict}` : ''}`;
     const body = document.createElement('div');
     body.className = 'fc-result-body';
     body.textContent = c.summary || 'The agent left no summary. The full work is on the board.';

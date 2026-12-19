@@ -309,16 +309,16 @@
   const widgetsByUrl = new Map();   // post address -> its panel
   let checkState = { running: [], done: [] };
 
-  const CHECK_WORDS = {
-    done: 'Check done', partial: 'Check done, with gaps', unfinished: 'Check could not finish',
-    failed: 'Check failed', stopped: 'Check stopped', gone: 'Check removed from the canvas',
+  const CHECK_WORDS = {   // a job's end: a fact-check or your own request
+    done: 'Done', partial: 'Done, with gaps', unfinished: 'Could not finish',
+    failed: 'Failed', stopped: 'Stopped', gone: 'Removed from the canvas',
   };
 
   function checkFor(url) {
     const r = checkState.running.find(c => c.postUrl === url);
     if (r) return { kind: r.question ? 'waiting' : 'running', ...r };
     const d = [...checkState.done].reverse().find(c => c.postUrl === url);
-    return d ? { kind: 'done', word: CHECK_WORDS[d.status] || 'Check ended', ...d } : null;
+    return d ? { kind: 'done', word: CHECK_WORDS[d.status] || 'Ended', ...d } : null;
   }
 
   function applyCheckState(widget) {
@@ -343,7 +343,7 @@
     toast.className = 'fc-check-toast';
     const head = document.createElement('div');
     head.className = 'fc-check-head';
-    head.textContent = `${CHECK_WORDS[d.status] || 'Check ended'}${d.verdict ? `: ${d.verdict}` : ''}`;
+    head.textContent = `${CHECK_WORDS[d.status] || 'Ended'}${d.verdict ? `: ${d.verdict}` : ''} · ${d.boardName}`;
     const claim = document.createElement('div');
     claim.className = 'fc-check-claim';
     claim.textContent = d.claim;
