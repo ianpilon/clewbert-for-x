@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "FeedCheck",
   "version": "2.0.0",
-  "description": "Shows how much real information and how much hype each post on X has, and how much of your feed is hype.",
+  "description": "Shows how much real information each post on X has and the claim worth checking, and sends claims to your canvas for an agent to check.",
   "permissions": [
     "storage",
     "activeTab",

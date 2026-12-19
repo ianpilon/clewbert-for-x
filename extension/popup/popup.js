@@ -14,7 +14,6 @@ const els = {
   statusText: document.getElementById('statusText'),
   resetBtn: document.getElementById('resetBtn'),
   statTweets: document.getElementById('statTweets'),
-  statHype: document.getElementById('statHype'),
   statSubstance: document.getElementById('statSubstance'),
 };
 
@@ -66,7 +65,6 @@ function loadSession() {
     if (!response || !response.data) return;
     const d = response.data;
     els.statTweets.textContent = d.tweetCount || 0;
-    els.statHype.textContent = `${d.hypeShare || 0}%`;
     els.statSubstance.textContent = `${d.substanceShare || 0}%`;
   });
 }
@@ -75,7 +73,6 @@ function resetSession() {
   chrome.runtime.sendMessage({ type: 'FEEDCHECK_RESET_SESSION' }, (response) => {
     if (response && response.data) {
       els.statTweets.textContent = 0;
-      els.statHype.textContent = '—';
       els.statSubstance.textContent = '—';
     }
   });

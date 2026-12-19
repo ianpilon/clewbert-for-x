@@ -28,12 +28,11 @@ const DEFAULT_SETTINGS = {
 
 // ── Session state (persisted in chrome.storage.session) ──────────────
 
-// A post "reads as hype" or "has substance" when that score is at least 50%.
+// A post "has substance" when that score is at least 50%.
 const SESSION_THRESHOLD = 0.5;
 
 const EMPTY_SESSION = {
   tweetCount: 0,
-  hypeCount: 0,
   substanceCount: 0,
   timeSpent: 0,
   startTime: Date.now(),
@@ -46,8 +45,8 @@ let sessionReadyPromise = _hydrateSession();
 async function _hydrateSession() {
   try {
     const stored = await chrome.storage.session.get('fc_session');
-    // Sessions saved before the hype/substance totals existed start over.
-    if (stored.fc_session && 'hypeCount' in stored.fc_session) {
+    // Sessions saved before the substance total existed start over.
+    if (stored.fc_session && 'substanceCount' in stored.fc_session) {
       session = { ...EMPTY_SESSION, ...stored.fc_session };
     } else {
       session = { ...EMPTY_SESSION, startTime: Date.now() };
@@ -65,7 +64,6 @@ async function updateSession(result) {
 
   session.tweetCount += 1;
   session.timeSpent += (result.time_cost_seconds || 0);
-  if ((result.hype || 0) >= SESSION_THRESHOLD) session.hypeCount += 1;
   if ((result.substance || 0) >= SESSION_THRESHOLD) session.substanceCount += 1;
 
   try {
@@ -79,7 +77,6 @@ function getSessionMetrics() {
   const n = session.tweetCount || 1;
   return {
     ...session,
-    hypeShare: Math.round(((session.hypeCount || 0) / n) * 100),
     substanceShare: Math.round(((session.substanceCount || 0) / n) * 100),
   };
 }
@@ -121,17 +118,15 @@ const CLAUDE_MODELS = [
 ];
 
 async function callClaudeDirect(tweetText, apiKey, images = []) {
-  const prompt = `You judge one post from X for a reader who wants real information and is tired of hype: posts that sound big to get views, where the claims fall apart on closer research. Judge the whole meaning of the post, not single words. Any pictures attached come from the post: read text, charts and screenshots in them as part of the post.
+  const prompt = `You judge one post from X for a reader who wants real information, and who researches the big claims they read. Judge the whole meaning of the post, not single words. Any pictures attached come from the post: read text, charts and screenshots in them as part of the post.
 
 Return ONLY valid JSON, no other text.
 
 Format:
-{"substance":0.XX,"hype":0.XX,"hype_reasons":["..."],"claim":"...","proof":"...","verdict":"One plain sentence, max 12 words"}
+{"substance":0.XX,"claim":"...","proof":"...","verdict":"One plain sentence, max 12 words"}
 
 Rules:
 - substance: 0.0 to 1.0. How much specific, checkable information the post gives: facts, numbers, names, how something works, links to code, papers or data. A brag or an opinion with no specifics is low. Concrete facts still count when the tone is promotional.
-- hype: 0.0 to 1.0. How big the claims and the language are compared with the proof in the post. High: superlatives and urgency, claims that something replaces or beats everything, revenue or growth numbers with no context, no source, pushing a product, signup or link. Low: plain statements, or big claims backed by a named source, paper, code or demo. You cannot check whether claims are true, so judge how the post is pitched, not whether it is false.
-- hype_reasons: 0 to 3 items, only from: "big words", "big claim", "no proof", "selling something". Empty when hype is under 0.3.
 - claim: the single most important claim in the post that someone could check, in plain words, max 25 words. Empty string when the post makes no checkable claim (a joke, an opinion, a feeling).
 - proof: what would show the claim is true, max 15 words, for example "the code repository and a run of the demo". Empty string when claim is empty.
 - verdict: is this post worth the reader's attention, and why, in plain words.
@@ -236,18 +231,9 @@ function readingSeconds(text) {
   return Math.max(3, Math.round((text || '').split(/\s+/).length / 3.5));
 }
 
-// Words that point to hype, grouped by the reason shown on the panel.
-const _HYPE_KEYWORDS = {
-  'big words': 'insane insanely crazy incredible unbelievable massive huge wild mind-blowing mindblowing game-changer gamechanger revolutionary unreal banger goated holy literally'.split(' '),
-  'big claim': '10x 100x 1000x replaces replaced dead killer destroys obsolete overnight everything nobody everyone secret millions billions guaranteed'.split(' '),
-  'selling something': 'free dm signup sign-up waitlist join course discount subscribe bookmark 👇 🧵 link'.split(' '),
-};
-
 // Words that point to real, checkable information.
 const _SUBSTANCE_KEYWORDS = 'according algorithm analysis benchmark cause compare context data demonstrate docs effect estimate evaluate evidence example explain fact github arxiv hypothesis method methodology paper percent proof repo research result results science source statistic study theory measured tested'.split(' ');
 
-// Words that show proof is offered, which weakens "no proof".
-const _PROOF_KEYWORDS = 'github arxiv paper repo source study benchmark docs data'.split(' ');
 
 function _scoreKeywords(lower, words, keywords) {
   let hits = 0;
@@ -262,18 +248,11 @@ function predictHeuristic(tweetText) {
   const words = new Set(lower.split(/[\s.,!?;:()"'“”]+/));
   const time_cost_seconds = readingSeconds(tweetText);
 
-  const hypeHits = {};
-  let hypeTotal = 0;
-  for (const [reason, kws] of Object.entries(_HYPE_KEYWORDS)) {
-    hypeHits[reason] = _scoreKeywords(lower, words, kws);
-    hypeTotal += hypeHits[reason];
-  }
   const substanceHits = _scoreKeywords(lower, words, _SUBSTANCE_KEYWORDS);
-  const proofHits = _scoreKeywords(lower, words, _PROOF_KEYWORDS);
 
   // Too few listed words to judge: say so instead of guessing from one or two words.
   const MIN_KEYWORD_HITS = 3;
-  if (hypeTotal + substanceHits < MIN_KEYWORD_HITS) {
+  if (substanceHits < MIN_KEYWORD_HITS) {
     return {
       insufficient: true,
       time_cost_seconds,
@@ -283,24 +262,12 @@ function predictHeuristic(tweetText) {
   }
 
   const substance = +Math.min(1, substanceHits * 0.2).toFixed(2);
-  const hype = +Math.max(0, Math.min(1, hypeTotal * 0.2 - (proofHits ? 0.15 : 0))).toFixed(2);
-
-  const hype_reasons = [];
-  if (hype >= 0.3) {
-    for (const reason of ['big words', 'big claim']) if (hypeHits[reason]) hype_reasons.push(reason);
-    if (!proofHits && (hypeHits['big words'] || hypeHits['big claim'])) hype_reasons.push('no proof');
-    if (hypeHits['selling something']) hype_reasons.push('selling something');
-  }
-
   let verdict;
-  if (hype >= 0.5) verdict = 'Pitched like hype: check before you spend time on it';
-  else if (substance >= 0.5) verdict = 'Has real, checkable information';
-  else verdict = 'Some information, some hype';
+  if (substance >= 0.5) verdict = 'Has real, checkable information';
+  else verdict = 'Some real information';
 
   return {
     substance,
-    hype,
-    hype_reasons: hype_reasons.slice(0, 3),
     time_cost_seconds,
     verdict,
     _source: 'heuristic (offline)',

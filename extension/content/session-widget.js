@@ -2,7 +2,7 @@
 
 /**
  * FeedCheck session widget — floating bottom-right dashboard.
- * Shows 2 arc gauges: share of posts that read as hype, share with substance.
+ * Shows the share of posts with substance, and the checks running on your canvas.
  * Expandable to show detailed stats. Fires alert banners at thresholds.
  */
 
@@ -10,7 +10,6 @@
 class FeedCheckSessionWidget {
   constructor() {
     this._expanded = false;
-    this._alerts = { hype: false };
     this._lastData = null;
     this._build();
   }
@@ -57,10 +56,6 @@ class FeedCheckSessionWidget {
     this._pill = document.createElement('div');
     this._pill.className = 'fc-session-pill';
     this._pill.addEventListener('click', () => this._toggleDashboard());
-
-    // Hype gauge
-    this._hypeGauge = this._createGauge('Hype', '#ff1744', '0');
-    this._pill.appendChild(this._hypeGauge.wrap);
 
     // Substance gauge
     this._substanceGauge = this._createGauge('Substance', '#00bfa5', '0');
@@ -120,24 +115,20 @@ class FeedCheckSessionWidget {
         }
       });
     } catch (e) { /* ignore */ }
-    this._alerts = { hype: false };
   }
 
   update(data) {
     this._lastData = data;
 
     // Update gauges
-    const hype = data.hypeShare || 0;
     const substance = data.substanceShare || 0;
 
-    this._setGauge(this._hypeGauge, hype);
     this._setGauge(this._substanceGauge, substance);
 
     // Update dashboard stats
     this._statsEl.innerHTML = '';
     const stats = [
       { label: 'Posts judged', value: data.tweetCount || 0 },
-      { label: 'Read as hype', value: `${hype}%` },
       { label: 'Had substance', value: `${substance}%` },
       { label: 'Total time consumed', value: this._formatTime(data.timeSpent || 0) },
       { label: 'Session start', value: this._formatSessionAge(data.startTime) },
@@ -156,9 +147,6 @@ class FeedCheckSessionWidget {
       row.appendChild(val);
       this._statsEl.appendChild(row);
     }
-
-    // Check alert thresholds
-    this._checkAlerts(data);
   }
 
   setChecks(state, words, viewResult) {
@@ -221,32 +209,6 @@ class FeedCheckSessionWidget {
     if (mins < 1) return 'just now';
     if (mins < 60) return `${mins}m ago`;
     return `${Math.round(mins / 60)}h ago`;
-  }
-
-  _checkAlerts(data) {
-    const hype = data.hypeShare || 0;
-    const tweetCount = data.tweetCount || 0;
-
-    // Hype alert: half or more of 10+ judged posts read as hype
-    if (hype >= 50 && tweetCount >= 10 && !this._alerts.hype) {
-      this._alerts.hype = true;
-      this._showAlert('fc-alert-stress', `${hype}% of the posts in your feed so far read as hype`);
-    }
-  }
-
-  _showAlert(className, message) {
-    const alert = document.createElement('div');
-    alert.className = `fc-alert ${className}`;
-    alert.textContent = message;
-    alert.addEventListener('click', () => {
-      if (alert.parentNode) alert.parentNode.removeChild(alert);
-    });
-    document.body.appendChild(alert);
-
-    // Auto-dismiss after 8 seconds
-    setTimeout(() => {
-      if (alert.parentNode) alert.parentNode.removeChild(alert);
-    }, 8000);
   }
 
   dispose() {

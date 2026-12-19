@@ -2,8 +2,8 @@
 
 /**
  * FeedCheck per-tweet widget — pure DOM/CSS, no WebGL.
- * Shows a compact verdict + hype dot below each tweet,
- * expandable to Substance and Hype bars.
+ * Shows a compact verdict + substance dot below each tweet,
+ * expandable to the Substance bar and the claim worth checking.
  */
 
 // eslint-disable-next-line no-unused-vars
@@ -19,7 +19,7 @@ class FeedCheckTweetWidget {
 
   _build() {
     const d = this.data;
-    const hype = d.hype || 0;
+    const substance = d.substance || 0;
 
     // Root
     this.el = document.createElement('div');
@@ -30,13 +30,12 @@ class FeedCheckTweetWidget {
     compact.className = 'fc-compact';
     compact.addEventListener('click', () => this.toggle());
 
-    // Dot: grey when not judged, otherwise by hype
+    // Dot: green with real substance, amber with some, grey with little or when not judged
     const dot = document.createElement('span');
     dot.className = 'fc-stress-dot';
-    if (d.insufficient) dot.classList.add('fc-stress-unknown');
-    else if (hype > 0.6) dot.classList.add('fc-stress-high');
-    else if (hype > 0.3) dot.classList.add('fc-stress-med');
-    else dot.classList.add('fc-stress-low');
+    if (d.insufficient || substance < 0.2) dot.classList.add('fc-stress-unknown');
+    else if (substance >= 0.5) dot.classList.add('fc-stress-low');
+    else dot.classList.add('fc-stress-med');
     compact.appendChild(dot);
 
     // Verdict
@@ -60,12 +59,11 @@ class FeedCheckTweetWidget {
     this._detail = detail;
 
     if (!d.insufficient) {
-      // Substance and Hype bars
+      // Substance bar
       const barsWrap = document.createElement('div');
       barsWrap.className = 'fc-bars';
       const bars = [
-        { label: 'Substance', val: d.substance || 0, color: '#00bfa5' },
-        { label: 'Hype', val: hype, color: '#ff1744' },
+        { label: 'Substance', val: substance, color: '#00bfa5' },
       ];
       for (const bar of bars) {
         const row = document.createElement('div');
@@ -89,15 +87,6 @@ class FeedCheckTweetWidget {
         barsWrap.appendChild(row);
       }
       detail.appendChild(barsWrap);
-
-      // Why it reads as hype
-      const reasons = d.hype_reasons || [];
-      if (reasons.length > 0) {
-        const why = document.createElement('div');
-        why.className = 'fc-hype-reasons';
-        why.textContent = `Why it reads as hype: ${reasons.join(' · ')}`;
-        detail.appendChild(why);
-      }
 
       // The claim someone could check, and what would prove it
       if (d.claim) {

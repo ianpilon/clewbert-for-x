@@ -1,8 +1,8 @@
-# FeedCheck: hype and substance for posts on X
+# FeedCheck: check the claims you read on X
 
-A Chrome extension that reads each post in your X feed and tells you two things before you spend time on it: how much real, checkable information it has, and how much of it is hype. When a post makes a big claim, one click sends it to your own canvas, where an agent researches whether the claim holds up, and you get a note on X when the answer is in.
+A Chrome extension that reads each post in your X feed, tells you how much real, checkable information it has, and pulls out the one claim worth checking. One click sends that claim to your own canvas, where an agent researches whether it holds up, and you get a note on X when the answer is in.
 
-It was built for one habit: you see a bold claim, you go research it, and it turns out to be hype. FeedCheck flags the pitch while you scroll, and does the research for you when you ask.
+It was built for one habit: you see a bold claim, you go research it, and you paste the post into a canvas to work on it. FeedCheck does that step for you while you keep scrolling.
 
 ---
 
@@ -10,12 +10,10 @@ It was built for one habit: you see a bold claim, you go research it, and it tur
 
 - **A verdict**: one plain sentence on whether the post is worth your attention.
 - **Substance**: how much specific, checkable information the post gives (facts, numbers, names, links to code, papers or data). Concrete facts count even when the tone is promotional.
-- **Hype**: how big the claims and the language are compared with the proof in the post.
-- **Why it reads as hype**: up to three reasons from a fixed list: *big words*, *big claim*, *no proof*, *selling something*.
 - **Claim** and **What would prove it**: the one claim in the post someone could check, in plain words, and what evidence would settle it.
 - **Check it** and **Save to a board**: see [Your canvas](#your-canvas-check-it-and-save-to-a-board).
 
-Hype is about how a post is pitched, not whether it is true. FeedCheck sees only the post, and does not look anything up until you click **Check it**.
+FeedCheck sees only the post, and does not look anything up until you click **Check it**.
 
 What FeedCheck leaves alone, or treats differently:
 
@@ -29,18 +27,15 @@ What FeedCheck leaves alone, or treats differently:
 
 A small meter at the bottom right of X adds up your session:
 
-- **Hype**: the share of judged posts that read as hype (50% or more).
-- **Substance**: the share with real substance (50% or more).
+- **Substance**: the share of judged posts with real substance (50% or more).
 - **Checks**: a spinner while checks run on your canvas, and a count when one is done. Click the meter for the list of checks, each with **View result**.
-
-When at least half of 10 or more posts read as hype, a banner says so once.
 
 ## Two ways to judge posts
 
 | Mode | How it judges | Cost |
 |---|---|---|
 | **Claude mode** | Sends the post text (and up to two pictures) to Claude Haiku 5.5 with your own Claude key, which reads the whole meaning of the post. | A small amount per post, billed to your Claude key. |
-| **Keyword mode (free)** | Matches words from fixed lists (for example "insane", "replaces", "10x", "DM me", "👇" for hype; "benchmark", "github", "data" for substance). Works offline. | Free |
+| **Keyword mode (free)** | Matches words from a fixed list (for example "benchmark", "github", "data", "study") for substance. It does not pull out claims, so **Check it** needs Claude mode. Works offline. | Free |
 
 Keyword mode is rough. With fewer than three matching words it shows **Not enough to judge** rather than guessing, and those posts are left out of the meter.
 
@@ -69,7 +64,7 @@ git clone https://github.com/ianpilon/inline-x-post-analysis-chrome-extention.gi
 ## Settings (the FeedCheck menu)
 
 - **On** and **Auto-expand**.
-- **Session**: posts judged, the hype and substance shares, and **Reset Session**.
+- **Session**: posts judged, the substance share, and **Reset Session**.
 - **Use your own model**: your **Claude key** (Claude mode), or a **Backend URL** for your own server. The line at the bottom of the menu says which mode is running: **Claude mode**, **Your own server** or **Keyword mode (free)**.
 - **Your canvas**: the canvas address and the Cloudflare service token's Client ID and Client Secret.
 
@@ -93,7 +88,7 @@ extension/
 backend/                        An older optional server (see below)
 ```
 
-The `backend` folder is an optional FastAPI server from the earlier version. It still returns the old wellness scores, not Substance and Hype, so FeedCheck does not use it unless you set a Backend URL.
+The `backend` folder is an optional FastAPI server from the earlier version. It still returns the old wellness scores, not Substance and the claim, so FeedCheck does not use it unless you set a Backend URL.
 
 ## License
 
