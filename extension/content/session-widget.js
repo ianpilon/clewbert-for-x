@@ -42,6 +42,11 @@ class FeedCheckSessionWidget {
     this._statsEl.className = 'fc-dash-stats';
     this._dashboard.appendChild(this._statsEl);
 
+    // Canvas checks: running and finished
+    this._checksEl = document.createElement('div');
+    this._checksEl.className = 'fc-dash-checks';
+    this._dashboard.appendChild(this._checksEl);
+
     // Root container
     this._root = document.createElement('div');
     this._root.className = 'fc-session';
@@ -60,6 +65,12 @@ class FeedCheckSessionWidget {
     // Substance gauge
     this._substanceGauge = this._createGauge('Substance', '#00bfa5', '0');
     this._pill.appendChild(this._substanceGauge.wrap);
+
+    // Checks chip: a spinner while checks run, a green count when one is done and not yet looked at
+    this._checksChip = document.createElement('div');
+    this._checksChip.className = 'fc-checks-chip';
+    this._checksChip.hidden = true;
+    this._pill.appendChild(this._checksChip);
 
     this._root.appendChild(this._pill);
     document.body.appendChild(this._root);
@@ -148,6 +159,53 @@ class FeedCheckSessionWidget {
 
     // Check alert thresholds
     this._checkAlerts(data);
+  }
+
+  setChecks(state, words, viewResult) {
+    const running = state.running || [];
+    const done = (state.done || []).slice(-5).reverse();
+    const fresh = (state.done || []).filter(d => Date.now() - (d.ended || 0) < 6 * 3600 * 1000).length;   // finished in the last 6 hours
+
+    this._checksChip.hidden = !running.length && !done.length;
+    this._checksChip.innerHTML = '';
+    if (running.length) {
+      this._checksChip.appendChild(Object.assign(document.createElement('span'), { className: 'fc-spinner' }));
+    }
+    const label = document.createElement('span');
+    label.textContent = running.length ? `${running.length} checking` : fresh ? `${fresh} done` : 'Checks';
+    this._checksChip.appendChild(label);
+    this._checksChip.classList.toggle('fc-checks-done', !running.length && fresh > 0);
+
+    this._checksEl.innerHTML = '';
+    if (!running.length && !done.length) return;
+    const title = document.createElement('div');
+    title.className = 'fc-dash-checks-title';
+    title.textContent = 'Checks on your canvas';
+    this._checksEl.appendChild(title);
+    const row = (claim, line, button) => {
+      const r = document.createElement('div');
+      r.className = 'fc-dash-check';
+      const c = document.createElement('div');
+      c.className = 'fc-dash-check-claim';
+      c.textContent = claim;
+      const l = document.createElement('div');
+      l.className = 'fc-dash-check-line';
+      l.textContent = line;
+      r.appendChild(c);
+      r.appendChild(l);
+      if (button) r.appendChild(button);
+      this._checksEl.appendChild(r);
+    };
+    for (const c of running) {
+      row(c.claim, c.question ? `Waiting on your answer, on ${c.boardName}` : `Checking on ${c.boardName}…`, null);
+    }
+    for (const d of done) {
+      const b = document.createElement('button');
+      b.className = 'fc-btn';
+      b.textContent = 'View result';
+      b.addEventListener('click', (e) => { e.stopPropagation(); viewResult(d.postUrl); });
+      row(d.claim, `${words[d.status] || 'Check ended'}${d.verdict ? `: ${d.verdict}` : ''} · ${d.boardName}`, b);
+    }
   }
 
   _formatTime(seconds) {

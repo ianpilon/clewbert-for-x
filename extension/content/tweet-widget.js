@@ -123,6 +123,7 @@ class FeedCheckTweetWidget {
           check.textContent = 'Check it';
           check.addEventListener('click', (e) => { e.stopPropagation(); this._openPicker(true); });
           actions.appendChild(check);
+          this._checkBtn = check;
         }
         const save = document.createElement('button');
         save.className = 'fc-btn fc-btn-quiet';
@@ -135,6 +136,8 @@ class FeedCheckTweetWidget {
         detail.appendChild(actions);
         this._pickerSlot = document.createElement('div');
         detail.appendChild(this._pickerSlot);
+        this._resultSlot = document.createElement('div');
+        detail.appendChild(this._resultSlot);
       }
     }
 
@@ -142,7 +145,7 @@ class FeedCheckTweetWidget {
     const timeCost = document.createElement('div');
     timeCost.className = 'fc-time-cost';
     const source = d._source || 'unknown';
-    const note = d.insufficient ? ' · too few clear words' : '';
+    const note = (d.insufficient ? ' · too few clear words' : '') + (d.cut ? ' · judged on the part shown: open Show more to judge all of it' : '');
     timeCost.textContent = `~${d.time_cost_seconds || '?'}s reading time · ${source}${note}`;
     detail.appendChild(timeCost);
 
@@ -218,10 +221,74 @@ class FeedCheckTweetWidget {
         return;
       }
       this._status.classList.remove('fc-action-error');
-      this._status.textContent = check
-        ? `Checking on ${response.data.boardName}. You will see a note here when it is done.`
-        : `Saved to ${response.data.boardName}.`;
+      if (check) {
+        this._status.textContent = '';
+        this.setCheck({ kind: 'running', boardName: response.data.boardName, open: response.data.link });
+      } else {
+        this._setStatusLink('Saved to ', response.data.boardName, response.data.link);
+      }
     });
+  }
+
+  // "Saved to <board>", the board's name a link that opens it
+  _setStatusLink(before, name, href) {
+    this._status.textContent = before;
+    const a = document.createElement('a');
+    a.className = 'fc-link';
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = name;
+    this._status.appendChild(a);
+  }
+
+  // A check on this post: running, waiting on you, or done. Replaces the "Check it" button.
+  setCheck(c) {
+    this._check = c;
+    if (!this._status) return;
+    if (this._checkBtn && this._checkBtn.parentNode) this._checkBtn.parentNode.removeChild(this._checkBtn);
+    this._status.classList.remove('fc-action-error');
+    if (c.kind === 'running') {
+      this._setStatusLink('Checking on ', c.boardName, c.open);
+      this._status.insertBefore(Object.assign(document.createElement('span'), { className: 'fc-spinner' }), this._status.firstChild);
+    } else if (c.kind === 'waiting') {
+      this._setStatusLink('The check is waiting on your answer: ', `open ${c.boardName}`, c.open);
+    } else {
+      this._status.textContent = '';
+      const view = document.createElement('button');
+      view.className = 'fc-btn';
+      view.textContent = `${c.verdict || c.word || 'Checked'} · View result`;
+      view.addEventListener('click', () => this.showResult());
+      this._status.appendChild(view);
+    }
+    if (this._resultSlot && this._resultSlot.firstChild) this.showResult(true);
+  }
+
+  // The check's result under the post: verdict, the agent's summary, and the board with the full work
+  showResult(refresh) {
+    const c = this._check;
+    if (!c || c.kind !== 'done' || !this._resultSlot) return;
+    if (!this._expanded) this.toggle();
+    if (this._resultSlot.firstChild && !refresh) { this._resultSlot.innerHTML = ''; return; }
+    this._resultSlot.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'fc-result';
+    const head = document.createElement('div');
+    head.className = 'fc-result-head';
+    head.textContent = `${c.word || 'Check done'}${c.verdict ? `: ${c.verdict}` : ''}`;
+    const body = document.createElement('div');
+    body.className = 'fc-result-body';
+    body.textContent = c.summary || 'The agent left no summary. The full work is on the board.';
+    const more = document.createElement('a');
+    more.className = 'fc-link';
+    more.href = c.open;
+    more.target = '_blank';
+    more.rel = 'noopener';
+    more.textContent = `See the full work on ${c.boardName}`;
+    box.appendChild(head);
+    box.appendChild(body);
+    box.appendChild(more);
+    this._resultSlot.appendChild(box);
   }
 
   toggle() {

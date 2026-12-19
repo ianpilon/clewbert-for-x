@@ -120,8 +120,8 @@ const CLAUDE_MODELS = [
   'claude-haiku-5-5',
 ];
 
-async function callClaudeDirect(tweetText, apiKey) {
-  const prompt = `You judge one post from X for a reader who wants real information and is tired of hype: posts that sound big to get views, where the claims fall apart on closer research. Judge the whole meaning of the post, not single words.
+async function callClaudeDirect(tweetText, apiKey, images = []) {
+  const prompt = `You judge one post from X for a reader who wants real information and is tired of hype: posts that sound big to get views, where the claims fall apart on closer research. Judge the whole meaning of the post, not single words. Any pictures attached come from the post: read text, charts and screenshots in them as part of the post.
 
 Return ONLY valid JSON, no other text.
 
@@ -153,7 +153,14 @@ Post: "${tweetText.replace(/"/g, '\\"').slice(0, 800)}"`;
           model,
           max_tokens: 400,
           thinking: { type: 'disabled' },
-          messages: [{ role: 'user', content: prompt }],
+          messages: [{
+            role: 'user',
+            // The post's pictures (up to 2) go along, so a claim made in a screenshot or chart is read too
+            content: [
+              ...images.slice(0, 2).map(url => ({ type: 'image', source: { type: 'url', url } })),
+              { type: 'text', text: prompt },
+            ],
+          }],
         }),
       });
 
@@ -302,8 +309,8 @@ function predictHeuristic(tweetText) {
 
 // ── Request processing ───────────────────────────────────────────────
 
-async function processRequest(tweetText, settings) {
-  const cacheKey = hashText(tweetText);
+async function processRequest(tweetText, settings, images = []) {
+  const cacheKey = hashText(tweetText + '\n' + images.join('\n'));
 
   if (memoryCache.has(cacheKey)) {
     return memoryCache.get(cacheKey);
@@ -319,7 +326,7 @@ async function processRequest(tweetText, settings) {
       result = await callCustomBackend(tweetText, endpoint);
     } else if (settings.apiKey) {
       console.log('[FeedCheck] Trying Claude direct with key:', settings.apiKey.slice(0, 10) + '...');
-      result = await callClaudeDirect(tweetText, settings.apiKey);
+      result = await callClaudeDirect(tweetText, settings.apiKey, images);
     } else {
       console.log('[FeedCheck] No API key or endpoint — using heuristic');
       result = predictHeuristic(tweetText);
@@ -344,9 +351,9 @@ async function processRequest(tweetText, settings) {
 
 function drainQueue() {
   while (requestQueue.length > 0 && inflightCount < MAX_CONCURRENT) {
-    const { tweetText, settings, resolve, reject } = requestQueue.shift();
+    const { tweetText, settings, images, resolve, reject } = requestQueue.shift();
     inflightCount++;
-    processRequest(tweetText, settings)
+    processRequest(tweetText, settings, images)
       .then(resolve)
       .catch(reject)
       .finally(() => {
@@ -356,9 +363,9 @@ function drainQueue() {
   }
 }
 
-function enqueueRequest(tweetText, settings) {
+function enqueueRequest(tweetText, settings, images = []) {
   return new Promise((resolve, reject) => {
-    requestQueue.push({ tweetText, settings, resolve, reject });
+    requestQueue.push({ tweetText, settings, images, resolve, reject });
     drainQueue();
   });
 }
@@ -409,10 +416,13 @@ async function canvasBoards() {
     name: b.name || 'Untitled board',
     updated: b.updated || 0,
     yours: b.by !== 'agent' && b.by !== 'assistant',   // the canvas leaves agents' boards out of Recent; so does the picker
-    bounds: b.bounds || null,
   }));
   boardCache = { at: Date.now(), boards };
   return boards;
+}
+
+async function boardLink(boardId) {
+  return `${(await getCanvasSettings()).url.replace(/\/$/, '')}/#${boardId}`;
 }
 
 function checkTask(post) {
@@ -422,45 +432,102 @@ function checkTask(post) {
     ` Start your answer with one of: Holds up, Overstated, or No evidence. Then give the sources you used.`;
 }
 
-// Puts the post on a board as a note plus a link card, to the right of everything already there.
-// With check, also starts a task on those two items. Returns { boardName, run? }.
+// How big new things should be on this board: the middle of (width / the width each kind is born with) over the
+// items made by hand, the same rule the canvas uses (board_unit in agents/runner.py, cvUnit in the page).
+function boardUnit(board) {
+  const nominal = (i) => {
+    if (i.type === 'note') {
+      if (i.color !== 'none') return 200;
+      return i.card ? 300 : i.doc ? 260 : (i.grow === 'h' || i.lines) ? 620 : 260;
+    }
+    return { file: 260, link: 300, media: 440, img: 440, emoji: 80, shot: 440, term: 440 }[i.type] || 300;
+  };
+  const its = (board.items || []).filter(i => !['area', 'arrow', 'ink'].includes(i.type) && +i.w > 0);
+  const hand = its.filter(i => !i.agent);
+  const rs = (hand.length ? hand : its).map(i => +i.w / nominal(i)).sort((a, b) => a - b);
+  if (!rs.length) return 1 / Math.max((board.view && board.view.s) || 1, 1e-4);
+  return Math.max(0.05, Math.min(50, rs[Math.floor(rs.length / 2)]));
+}
+
+// Where the post goes: in the part of the board you last looked at, to the right of what is there, in free space.
+function placeOnBoard(board, w, h, unit) {
+  const solid = (board.items || []).filter(i => !['area', 'arrow', 'ink'].includes(i.type) && +i.w > 0);
+  const gap = 40 * unit;
+  let x, y;
+  const v = board.view;
+  if (v && v.s) {   // the view the board was last left at, for a laptop-size window
+    const x0 = -v.x / v.s, y0 = -v.y / v.s, x1 = x0 + 1440 / v.s, y1 = y0 + 860 / v.s;
+    const seen = solid.filter(i => i.x < x1 && i.x + i.w > x0 && i.y < y1 && i.y + i.h > y0);
+    if (seen.length) {
+      x = Math.max(...seen.map(i => i.x + i.w)) + gap;
+      y = Math.min(...seen.map(i => i.y));
+    } else {
+      x = (x0 + x1) / 2 - w / 2;
+      y = (y0 + y1) / 2 - h / 2;
+    }
+  } else if (solid.length) {
+    x = Math.max(...solid.map(i => i.x + i.w)) + gap;
+    y = Math.min(...solid.map(i => i.y));
+  } else {
+    x = 0; y = 0;
+  }
+  // rings around the spot, nearest first, until nothing is covered (the canvas's own cvFree)
+  const hit = (px, py) => solid.some(o => px < o.x + o.w + 16 && px + w + 16 > o.x && py < o.y + o.h + 16 && py + h + 16 > o.y);
+  if (!hit(x, y)) return { x, y };
+  const step = Math.max(20, Math.min(w, h) / 3);
+  for (let r = 1; r <= 40; r++) {
+    const ring = [];
+    for (let i = -r; i <= r; i++) { ring.push([i, -r], [i, r]); if (i > -r && i < r) ring.push([-r, i], [r, i]); }
+    ring.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+    for (const [dx, dy] of ring) if (!hit(x + dx * step, y + dy * step)) return { x: x + dx * step, y: y + dy * step };
+  }
+  return { x, y };
+}
+
+// Puts the post on a board: a link card with the post's own preview, and under it a note with the text and the claim.
+// With check, also starts a task on those two items. Returns { boardName, link, run? }.
 async function canvasSave(boardId, post, check) {
   const boards = await canvasBoards();
-  const board = boards.find(b => b.id === boardId);
-  if (!board) throw new Error('That board was not found. Reload X and try again.');
+  const meta = boards.find(b => b.id === boardId);
+  if (!meta) throw new Error('That board was not found. Reload X and try again.');
+  const board = await canvasFetch(`boards/${boardId}`);
 
-  const b = board.bounds;
-  const x = b ? b[2] + 120 : 0;
-  const y = b ? b[1] : 0;
+  // X does not give its pages' previews to a server, so the card is built from what FeedCheck read on the page
+  const u = boardUnit(board);
+  const linkH = (post.image ? 270 : 132) * u;
+  const noteH = 300 * u;
+  const w = 300 * u;
+  const spot = placeOnBoard(board, w, linkH + 12 * u + noteH, u);
+
   const stamp = Date.now().toString(36);
   const lines = [`${post.author || 'A post on X'}:`, post.text];
   if (post.claim) lines.push('', `Claim: ${post.claim}`);
   if (post.proof) lines.push(`What would prove it: ${post.proof}`);
-  const note = { id: `fc${stamp}n`, type: 'note', text: lines.join('\n'), fs: 14, x, y, w: 320, h: 320 };
   const link = {
-    id: `fc${stamp}l`, type: 'link', url: post.url, x, y: y + 330, w: 320, h: 132,
-    unfurl: { title: `Post by ${post.author || 'someone'} on X`, desc: (post.text || '').slice(0, 200), img: '', pub: 'x.com' },
+    id: `fc${stamp}l`, type: 'link', url: post.url, x: spot.x, y: spot.y, w, h: linkH,
+    unfurl: { title: `${post.author || 'Someone'} on X`, desc: (post.text || '').slice(0, 300), img: post.image || '', pub: 'x.com' },
   };
+  const note = { id: `fc${stamp}n`, type: 'note', text: lines.join('\n'), fs: 14 * u, x: spot.x, y: spot.y + linkH + 12 * u, w, h: noteH };
   await canvasFetch(`boards/${boardId}/patch`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ put: [note, link] }),
+    body: JSON.stringify({ put: [link, note] }),
   });
-  board.bounds = [b ? b[0] : x, b ? b[1] : y, x + 320, Math.max(b ? b[3] : 0, y + 462)];   // the next save lands to the right of this one
 
-  if (!check) return { boardName: board.name };
+  const open = await boardLink(boardId);
+  if (!check) return { boardName: meta.name, link: open };
 
   const started = await canvasFetch(`agents/${boardId}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ task: checkTask(post), selected: [note.id, link.id], mode: 'team' }),
+    body: JSON.stringify({ task: checkTask(post), selected: [link.id, note.id], mode: 'team' }),
   });
   const { feedcheck_checks: checks = [] } = await chrome.storage.local.get('feedcheck_checks');
-  checks.push({ run: started.run, boardId, boardName: board.name, claim: post.claim, started: Date.now() });
+  checks.push({ run: started.run, boardId, boardName: meta.name, claim: post.claim, postUrl: post.url, open, started: Date.now() });
   await chrome.storage.local.set({ feedcheck_checks: checks });
   await updateCheckBadge(checks);
   chrome.alarms.create('feedcheck-checks', { periodInMinutes: CHECK_POLL_MINUTES });
-  return { boardName: board.name, run: started.run };
+  return { boardName: meta.name, link: open, run: started.run };
 }
 
 async function updateCheckBadge(checks) {
@@ -469,9 +536,16 @@ async function updateCheckBadge(checks) {
   if (n) await chrome.action.setBadgeBackgroundColor({ color: '#00bfa5' });
 }
 
-// Asks the canvas how the running checks are doing; a check that ended or waits on a question becomes news for the page.
+// The answer starts with one of these words (checkTask asks for it)
+function verdictOf(summary) {
+  const m = /\b(holds up|overstated|no evidence)\b/i.exec(summary || '');
+  return m ? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() : '';
+}
+
+// Asks the canvas how the running checks are doing. Ended checks move to the finished list, kept until you have
+// seen them, so every X tab can show them; a check waiting on a question is flagged.
 async function pollChecks() {
-  const { feedcheck_checks: checks = [], feedcheck_news: news = [] } = await chrome.storage.local.get(['feedcheck_checks', 'feedcheck_news']);
+  const { feedcheck_checks: checks = [], feedcheck_done: done = [] } = await chrome.storage.local.get(['feedcheck_checks', 'feedcheck_done']);
   if (!checks.length) {
     chrome.alarms.clear('feedcheck-checks');
     return;
@@ -484,25 +558,17 @@ async function pollChecks() {
     return;
   }
   const byId = new Map(runs.map(r => [r.id, r]));
-  const base = (await getCanvasSettings()).url.replace(/\/$/, '');
   const still = [];
   for (const c of checks) {
     const r = byId.get(c.run);
-    const ended = !r || CHECK_ENDED.includes(r.status);
-    const asking = r && r.status === 'waiting' && !c.asked;
-    if (ended || asking) {
-      news.push({
-        id: `${c.run}-${ended ? 'end' : 'ask'}`,
-        kind: ended ? (r ? r.status : 'gone') : 'question',
-        claim: c.claim,
-        boardName: c.boardName,
-        summary: r ? (ended ? r.summary || r.step : r.question) || '' : '',
-        open: `${base}/#${c.boardId}`,
-      });
+    if (!r || CHECK_ENDED.includes(r.status)) {
+      const summary = r ? (r.summary || r.step || '') : '';
+      done.push({ ...c, status: r ? r.status : 'gone', summary, verdict: verdictOf(summary), ended: Date.now(), shown: false });
+    } else {
+      still.push({ ...c, question: r.status === 'waiting' ? (r.question || 'The agent has a question for you.') : '' });
     }
-    if (!ended) still.push(asking ? { ...c, asked: true } : c);
   }
-  await chrome.storage.local.set({ feedcheck_checks: still, feedcheck_news: news.slice(-20) });
+  await chrome.storage.local.set({ feedcheck_checks: still, feedcheck_done: done.slice(-30) });
   await updateCheckBadge(still);
 }
 
@@ -522,7 +588,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ error: 'FeedCheck is disabled' });
           return;
         }
-        const result = await enqueueRequest(message.tweetText, settings);
+        const result = await enqueueRequest(message.tweetText, settings, message.images || []);
         sendResponse({ data: result });
       } catch (err) {
         sendResponse({ error: err.message });
@@ -548,7 +614,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'FEEDCHECK_CANVAS_BOARDS') {
     canvasBoards().then(
-      (boards) => sendResponse({ data: boards.map(({ bounds, ...b }) => b) }),
+      (boards) => sendResponse({ data: boards }),
       (e) => sendResponse({ error: e.message }),
     );
     return true;
@@ -562,10 +628,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === 'FEEDCHECK_CANVAS_NEWS') {   // the page takes the finished checks to show, once each
-    chrome.storage.local.get('feedcheck_news').then(({ feedcheck_news: news = [] }) => {
-      chrome.storage.local.set({ feedcheck_news: [] });
-      sendResponse({ data: news });
+  if (message.type === 'FEEDCHECK_CHECKS') {   // running and finished checks, for the panels and the corner meter
+    chrome.storage.local.get(['feedcheck_checks', 'feedcheck_done']).then(({ feedcheck_checks: running = [], feedcheck_done: done = [] }) => {
+      sendResponse({ data: { running, done } });
+    });
+    return true;
+  }
+
+  if (message.type === 'FEEDCHECK_CHECK_SHOWN') {   // a finished check's note was shown in a tab: not again elsewhere
+    chrome.storage.local.get('feedcheck_done').then(({ feedcheck_done: done = [] }) => {
+      for (const d of done) if (d.run === message.run) d.shown = true;
+      chrome.storage.local.set({ feedcheck_done: done }).then(() => sendResponse({ data: true }));
     });
     return true;
   }

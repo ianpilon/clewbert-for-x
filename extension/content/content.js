@@ -101,19 +101,44 @@
     const href = time ? time.closest('a').getAttribute('href') : '';
     const nameEl = tweetEl.querySelector('[data-testid="User-Name"]');
     const author = nameEl ? nameEl.innerText.split('\n').filter(Boolean).slice(0, 2).join(' ') : '';
-    return { url: href ? `https://x.com${href}` : location.href, author, text };
+    // the picture for the board's link card: the post's first photo, else the author's picture
+    const photo = extractImages(tweetEl)[0];
+    const avatar = tweetEl.querySelector('[data-testid="Tweet-User-Avatar"] img');
+    const image = photo || (avatar ? avatar.src.replace('_normal', '_400x400') : '');
+    return { url: href ? `https://x.com${href}` : location.href, author, text, image };
+  }
+
+  // The post's pictures (not the author's avatar), at a size a model can read, for Claude mode.
+  function extractImages(tweetEl) {
+    return [...tweetEl.querySelectorAll('[data-testid="tweetPhoto"] img')]
+      .map(img => img.src)
+      .filter(src => /^https:\/\/pbs\.twimg\.com\/media\//.test(src))
+      .map(src => src.replace(/name=[a-z0-9]+/, 'name=medium'))
+      .slice(0, 2);
+  }
+
+  // Your own posts and replies are not judged: you know what you meant.
+  function isOwnPost(tweetEl) {
+    const me = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]');
+    const time = tweetEl.querySelector('a[href*="/status/"] time');
+    if (!me || !time) return false;
+    const mine = (me.getAttribute('href') || '').split('/')[1] || '';
+    const author = (time.closest('a').getAttribute('href') || '').split('/')[1] || '';
+    return !!mine && mine.toLowerCase() === author.toLowerCase();
   }
 
   // ── Per-tweet widget creation ──────────────────────────────────────
 
-  function createWidget(tweetEl) {
+  function createWidget(tweetEl, oldWrapper) {
     const tweetText = extractTweetText(tweetEl);
     if (!tweetText || tweetText.length < 5) return;
 
     const actionBar = tweetEl.querySelector(ACTION_BAR_SELECTOR);
     if (!actionBar) return;
 
+    if (oldWrapper && oldWrapper.parentNode) oldWrapper.parentNode.removeChild(oldWrapper);
     const wrapper = makeWrapper();
+    const cut = !!tweetEl.querySelector('[data-testid="tweet-text-show-more-link"]');
 
     // Loading state
     const loading = document.createElement('div');
@@ -134,7 +159,7 @@
     actionBar.parentNode.insertBefore(wrapper, actionBar.nextSibling);
 
     // Fetch prediction
-    safeRuntimeSendMessage({ type: 'FEEDCHECK_PREDICT', tweetText }, (response, err) => {
+    safeRuntimeSendMessage({ type: 'FEEDCHECK_PREDICT', tweetText, images: extractImages(tweetEl) }, (response, err) => {
       // Remove loading
       if (loading.parentNode) loading.parentNode.removeChild(loading);
 
@@ -147,8 +172,28 @@
         return;
       }
       if (response && response.data) {
-        const widget = new FeedCheckTweetWidget(wrapper, response.data, extractPostMeta(tweetEl, tweetText), safeRuntimeSendMessage);
+        const post = extractPostMeta(tweetEl, tweetText);
+        const widget = new FeedCheckTweetWidget(wrapper, { ...response.data, cut }, post, safeRuntimeSendMessage);
         widgetMap.set(tweetEl, widget);
+        widgetsByUrl.set(post.url, widget);
+        applyCheckState(widget);
+        if (sessionStorage.getItem('fc_view_result') === post.url) {   // arrived here from "View result"
+          sessionStorage.removeItem('fc_view_result');
+          widget.showResult();
+          tweetEl.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+
+        // Cut off at "Show more": judge again once the whole post is open
+        if (cut && !tweetEl.dataset.fcWatch) {
+          tweetEl.dataset.fcWatch = '1';
+          tweetEl.addEventListener('click', (e) => {
+            if (!e.target.closest('[data-testid="tweet-text-show-more-link"]')) return;
+            setTimeout(() => {
+              const full = extractTweetText(tweetEl);
+              if (full && full.length > tweetText.length + 20) createWidget(tweetEl, wrapper);
+            }, 800);
+          }, true);
+        }
 
         // If auto-expand, open the detail
         if (settings.autoExpand) {
@@ -218,53 +263,88 @@
     });
   }
 
-  // ── Finished canvas checks ─────────────────────────────────────────
+  // ── Canvas checks: state in every panel, the corner meter, and a note when one ends ──
+
+  const widgetsByUrl = new Map();   // post address -> its panel
+  let checkState = { running: [], done: [] };
 
   const CHECK_WORDS = {
     done: 'Check done', partial: 'Check done, with gaps', unfinished: 'Check could not finish',
-    failed: 'Check failed', stopped: 'Check stopped', gone: 'Check removed from the canvas', question: 'Check is waiting on you',
+    failed: 'Check failed', stopped: 'Check stopped', gone: 'Check removed from the canvas',
   };
 
-  function showCheckNews() {
-    safeRuntimeSendMessage({ type: 'FEEDCHECK_CANVAS_NEWS' }, (response, err) => {
+  function checkFor(url) {
+    const r = checkState.running.find(c => c.postUrl === url);
+    if (r) return { kind: r.question ? 'waiting' : 'running', ...r };
+    const d = [...checkState.done].reverse().find(c => c.postUrl === url);
+    return d ? { kind: 'done', word: CHECK_WORDS[d.status] || 'Check ended', ...d } : null;
+  }
+
+  function applyCheckState(widget) {
+    const c = checkFor(widget.post.url);
+    if (c) widget.setCheck(c);
+  }
+
+  // "View result": the post the check started from, with the result open under it
+  function viewResult(url) {
+    const w = widgetsByUrl.get(url);
+    if (w && w.el && w.el.isConnected) {
+      w.showResult();
+      w.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    sessionStorage.setItem('fc_view_result', url);
+    location.href = url;
+  }
+
+  function showCheckToast(d) {
+    const toast = document.createElement('div');
+    toast.className = 'fc-check-toast';
+    const head = document.createElement('div');
+    head.className = 'fc-check-head';
+    head.textContent = `${CHECK_WORDS[d.status] || 'Check ended'}${d.verdict ? `: ${d.verdict}` : ''}`;
+    const claim = document.createElement('div');
+    claim.className = 'fc-check-claim';
+    claim.textContent = d.claim;
+    toast.appendChild(head);
+    toast.appendChild(claim);
+    const row = document.createElement('div');
+    row.className = 'fc-check-actions';
+    const remove = () => toast.parentNode && toast.parentNode.removeChild(toast);
+    const view = document.createElement('button');
+    view.className = 'fc-btn';
+    view.textContent = 'View result';
+    view.addEventListener('click', () => { remove(); viewResult(d.postUrl); });
+    const open = document.createElement('a');
+    open.className = 'fc-btn fc-btn-quiet';
+    open.href = d.open;
+    open.target = '_blank';
+    open.rel = 'noopener';
+    open.textContent = `Open ${d.boardName}`;
+    open.addEventListener('click', remove);
+    const close = document.createElement('button');
+    close.className = 'fc-btn fc-btn-quiet';
+    close.textContent = 'Close';
+    close.addEventListener('click', remove);
+    row.appendChild(view);
+    row.appendChild(open);
+    row.appendChild(close);
+    toast.appendChild(row);
+    document.body.appendChild(toast);
+  }
+
+  function refreshChecks() {
+    safeRuntimeSendMessage({ type: 'FEEDCHECK_CHECKS' }, (response, err) => {
       if (err || !response || !response.data) return;
-      response.data.forEach((n, i) => {
-        const toast = document.createElement('div');
-        toast.className = 'fc-check-toast';
-        toast.style.bottom = `${120 + i * 150}px`;
-        const head = document.createElement('div');
-        head.className = 'fc-check-head';
-        head.textContent = `${CHECK_WORDS[n.kind] || 'Check update'} · ${n.boardName}`;
-        const claim = document.createElement('div');
-        claim.className = 'fc-check-claim';
-        claim.textContent = n.claim;
-        toast.appendChild(head);
-        toast.appendChild(claim);
-        if (n.summary) {
-          const sum = document.createElement('div');
-          sum.className = 'fc-check-summary';
-          sum.textContent = n.summary.length > 220 ? `${n.summary.slice(0, 220)}…` : n.summary;
-          toast.appendChild(sum);
-        }
-        const row = document.createElement('div');
-        row.className = 'fc-check-actions';
-        const open = document.createElement('a');
-        open.className = 'fc-btn';
-        open.href = n.open;
-        open.target = '_blank';
-        open.rel = 'noopener';
-        open.textContent = 'Open board';
-        const close = document.createElement('button');
-        close.className = 'fc-btn fc-btn-quiet';
-        close.textContent = 'Close';
-        const remove = () => toast.parentNode && toast.parentNode.removeChild(toast);
-        close.addEventListener('click', remove);
-        open.addEventListener('click', remove);
-        row.appendChild(open);
-        row.appendChild(close);
-        toast.appendChild(row);
-        document.body.appendChild(toast);
-      });
+      checkState = response.data;
+      for (const w of widgetsByUrl.values()) if (w.el && w.el.isConnected) applyCheckState(w);
+      if (sessionWidget) sessionWidget.setChecks(checkState, CHECK_WORDS, viewResult);
+      // a finished check gets one note, in the X tab you are looking at
+      if (document.visibilityState !== 'visible') return;
+      for (const d of checkState.done.filter(x => !x.shown)) {
+        showCheckToast(d);
+        safeRuntimeSendMessage({ type: 'FEEDCHECK_CHECK_SHOWN', run: d.run }, () => {});
+      }
     });
   }
 
@@ -276,6 +356,7 @@
     if (!settings.enabled) return;
     if (isReplyTweet(tweetEl)) return;
     if (isReplyOnPostPage(tweetEl)) return;
+    if (isOwnPost(tweetEl)) return;
     if (isAdTweet(tweetEl)) {
       createAdWidget(tweetEl);
       return;
@@ -345,9 +426,10 @@
     // Periodically refresh session widget (every 10s)
     setInterval(refreshSessionWidget, 10000);
 
-    // Finished canvas checks, shown while scrolling (every 10s)
-    showCheckNews();
-    setInterval(showCheckNews, 10000);
+    // Canvas checks: panels, corner meter and notes (every 10s, and when you come back to this tab)
+    refreshChecks();
+    setInterval(refreshChecks, 10000);
+    document.addEventListener('visibilitychange', refreshChecks);
   }
 
   if (document.readyState === 'loading') {

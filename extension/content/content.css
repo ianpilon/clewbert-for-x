@@ -97,7 +97,7 @@
 }
 
 .fc-detail-open {
-  max-height: 300px;
+  max-height: 2000px;   /* room for the claim, the board picker and a check's result */
   opacity: 1;
 }
 
@@ -335,6 +335,90 @@
   gap: 6px;
 }
 
+.fc-link {
+  color: #00bfa5;
+  text-decoration: underline;
+}
+
+.fc-spinner {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  border: 2px solid rgba(0, 191, 165, 0.25);
+  border-top-color: #00bfa5;
+  border-radius: 50%;
+  animation: fc-spin 0.9s linear infinite;
+}
+
+@keyframes fc-spin {
+  to { transform: rotate(360deg); }
+}
+
+.fc-result {
+  margin: 6px 12px 4px;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(0, 191, 165, 0.07);
+  border: 1px solid rgba(0, 191, 165, 0.3);
+}
+
+.fc-result-head {
+  font-size: 12px;
+  font-weight: 700;
+  color: #00bfa5;
+  margin-bottom: 6px;
+}
+
+.fc-result-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(230, 230, 235, 0.95);
+  white-space: pre-wrap;
+  margin-bottom: 8px;
+}
+
+.fc-checks-chip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font: 600 10px 'Inter', -apple-system, sans-serif;
+  color: rgba(200, 200, 208, 0.9);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.fc-checks-chip.fc-checks-done {
+  color: #00bfa5;
+}
+
+.fc-dash-checks-title {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: rgba(0, 191, 165, 0.7);
+  margin: 10px 0 6px;
+}
+
+.fc-dash-check {
+  padding: 6px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.fc-dash-check-claim {
+  font-size: 11px;
+  color: rgba(230, 230, 235, 0.95);
+  margin-bottom: 2px;
+}
+
+.fc-dash-check-line {
+  font-size: 10px;
+  color: rgba(160, 160, 168, 0.9);
+  margin-bottom: 4px;
+}
+
 .fc-time-cost {
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px;
@@ -435,7 +519,8 @@
 }
 
 .fc-session-dashboard.fc-dash-open {
-  max-height: 300px;
+  max-height: 70vh;   /* the checks list can be long: it scrolls */
+  overflow-y: auto;
   opacity: 1;
 }
 

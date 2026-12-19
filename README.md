@@ -1,197 +1,99 @@
-# FeedCheck — Personal Wellness Tool for Twitter/X
+# FeedCheck: hype and substance for posts on X
 
-A Chrome extension that analyzes every tweet in your feed for its real impact on your wellbeing. FeedCheck combines three features into one tool:
+A Chrome extension that reads each post in your X feed and tells you two things before you spend time on it: how much real, checkable information it has, and how much of it is hype. When a post makes a big claim, one click sends it to your own canvas, where an agent researches whether the claim holds up, and you get a note on X when the answer is in.
 
-- **Time-Value Analysis** — Is this tweet worth your time? See a breakdown of learning, entertainment, connection, and waste for every post.
-- **Doom-Scroll Tracking** — A cumulative stress meter that fills up as you scroll through high-stress content. Get alerted when your cortisol exposure is spiking.
-- **Echo Chamber Detection** — Tracks the diversity of viewpoints in your feed across 12 categories. Flags when you're stuck in an information bubble.
+It was built for one habit: you see a bold claim, you go research it, and it turns out to be hype. FeedCheck flags the pitch while you scroll, and does the research for you when you ask.
 
 ---
 
-## How It Works
+## What you see under each post
 
-FeedCheck injects a wellness analysis widget below every tweet in your feed. Each tweet gets:
+- **A verdict**: one plain sentence on whether the post is worth your attention.
+- **Substance**: how much specific, checkable information the post gives (facts, numbers, names, links to code, papers or data). Concrete facts count even when the tone is promotional.
+- **Hype**: how big the claims and the language are compared with the proof in the post.
+- **Why it reads as hype**: up to three reasons from a fixed list: *big words*, *big claim*, *no proof*, *selling something*.
+- **Claim** and **What would prove it**: the one claim in the post someone could check, in plain words, and what evidence would settle it.
+- **Check it** and **Save to a board**: see [Your canvas](#your-canvas-check-it-and-save-to-a-board).
 
-- A **verdict** — a pithy one-liner about the tweet's real value ("Boxing drama with emotional twist delivers solid sports entertainment value")
-- A **stress dot** — green/amber/red at a glance
-- **Value bars** — learning, entertainment, connection, waste percentages
-- **Viewpoint pills** — which perspective buckets the tweet falls into
-- **Reading time** estimate
+Hype is about how a post is pitched, not whether it is true. FeedCheck sees only the post, and does not look anything up until you click **Check it**.
 
-A **floating session dashboard** in the bottom-right tracks your cumulative session: doom-scroll score, time-value ratio, and echo chamber diversity with arc gauges. Alert banners fire when thresholds are crossed.
+What FeedCheck leaves alone, or treats differently:
 
-### Analysis Engine
+- **Ads** get one red **advertisement** pill. They are not scored, not sent to a model, and not counted.
+- **Replies** on a post's own page are skipped: only the main post is judged.
+- **Your own posts and replies** are skipped.
+- **Posts cut off at "Show more"** are judged on the part shown, and the panel says so. Open **Show more** and FeedCheck judges the whole post again.
+- **Pictures**: in Claude mode, up to two of the post's pictures go along, so claims made in screenshots and charts are read too.
 
-FeedCheck uses **Claude** (Anthropic) for semantic analysis of the full tweet context — not keyword matching. Claude understands that "I love you" said before a boxing knockout is sports entertainment, not genuine human connection.
+## The corner meter
 
-The analysis chain:
+A small meter at the bottom right of X adds up your session:
 
-1. **Custom backend** — if you self-host the FastAPI server (`POST /predict`)
-2. **Claude API direct** — if an API key is configured in the popup (calls `api.anthropic.com` directly from the extension with model fallback chain)
-3. **Local heuristic** — keyword-based fallback for fully offline use (no API needed)
+- **Hype**: the share of judged posts that read as hype (50% or more).
+- **Substance**: the share with real substance (50% or more).
+- **Checks**: a spinner while checks run on your canvas, and a count when one is done. Click the meter for the list of checks, each with **View result**.
 
-Results are cached in memory (500 entries, FIFO eviction). Session state persists via `chrome.storage.session` (survives service worker hibernation, clears on browser close).
+When at least half of 10 or more posts read as hype, a banner says so once.
 
----
+## Two ways to judge posts
 
-## Quick Start
+| Mode | How it judges | Cost |
+|---|---|---|
+| **Claude mode** | Sends the post text (and up to two pictures) to Claude Haiku 5.5 with your own Claude key, which reads the whole meaning of the post. | A small amount per post, billed to your Claude key. |
+| **Keyword mode (free)** | Matches words from fixed lists (for example "insane", "replaces", "10x", "DM me", "👇" for hype; "benchmark", "github", "data" for substance). Works offline. | Free |
 
-### 1. Install the Extension
+Keyword mode is rough. With fewer than three matching words it shows **Not enough to judge** rather than guessing, and those posts are left out of the meter.
+
+## Your canvas: Check it and Save to a board
+
+FeedCheck works with Context Canvas (also called Clewbert), a canvas for boards where agent teams do research jobs. It is not public yet.
+
+- **Check it** opens a board picker (your 5 most recently changed boards, and a search over all of them). FeedCheck puts the post on the board you pick, as a link card with the post's picture and a note with its text and claim, in the part of the board you last looked at. Then it starts an agent task on those two cards: find the real evidence and answer **Holds up**, **Overstated** or **No evidence**, with sources.
+- While you keep scrolling, the panel and the corner meter show the check running. When it ends, a note appears in the X tab you are looking at, with **View result**. That opens the result (verdict, the agent's summary, a link to the full work) under the post the check came from, and the panel shows the verdict in place of **Check it**.
+- **Save to a board** does the same without starting a check, and links to the board it saved to.
+
+The canvas sits behind Cloudflare Access, so FeedCheck signs in with a **Cloudflare service token**: create one in Zero Trust > Access > Service auth, add a policy with the action **Service Auth** that includes it on your canvas's Access application, and paste its Client ID and Client Secret into FeedCheck. Anyone with that token can read and change every board, so treat it like a password.
+
+## Install
+
+No build step: plain JavaScript.
 
 ```bash
 git clone https://github.com/ianpilon/inline-x-post-analysis-chrome-extention.git
-cd inline-x-post-analysis-chrome-extention
-# No build step — vanilla JS
 ```
 
-1. Open `chrome://extensions` → enable **Developer mode**
-2. **Load unpacked** → select the `extension` folder
-3. Open [x.com](https://x.com)
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Click **Load unpacked** and pick the `extension` folder.
+3. Open [x.com](https://x.com).
 
-### 2. Add your Claude API key (recommended)
+## Settings (the FeedCheck menu)
 
-Click the FeedCheck extension icon → **Overrides** → paste your Anthropic API key (`sk-ant-...`). This enables full semantic analysis via Claude.
+- **On** and **Auto-expand**.
+- **Session**: posts judged, the hype and substance shares, and **Reset Session**.
+- **Use your own model**: your **Claude key** (Claude mode), or a **Backend URL** for your own server. The line at the bottom of the menu says which mode is running: **Claude mode**, **Your own server** or **Keyword mode (free)**.
+- **Your canvas**: the canvas address and the Cloudflare service token's Client ID and Client Secret.
 
-Without a key, FeedCheck falls back to the built-in heuristic engine (instant, offline, but keyword-based).
+## Where your data goes
 
-### 3. Optional: Self-host the backend
+- **Post text and pictures** go to Anthropic only in Claude mode, with your key. In keyword mode nothing leaves your computer.
+- **Posts you check or save** go to your own canvas.
+- **The Claude key** is kept in Chrome's synced storage, so it follows your Chrome profile to your other computers. **The canvas token** stays on this computer only.
 
-```bash
-cd backend
-pip install -r requirements.txt
-export ANTHROPIC_API_KEY=sk-ant-...
-uvicorn main:app --host 0.0.0.0 --port 8000
-```
-
-Set the backend URL in the popup Overrides or in `config.local.js`.
-
----
-
-## Architecture
+## Files
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│ X / Twitter DOM                                                   │
-│   content.js → FeedCheckTweetWidget (per-tweet analysis)          │
-│              → FeedCheckSessionWidget (floating dashboard)        │
-└────────────────────────┬─────────────────────────────────────────┘
-                         │ chrome.runtime.sendMessage
-┌────────────────────────▼─────────────────────────────────────────┐
-│ service-worker.js                                                 │
-│   Backend fetch → Claude direct → predictHeuristic                │
-│   Session state (chrome.storage.session) · in-memory cache        │
-└────────────────────────┬─────────────────────────────────────────┘
-                         │ HTTPS POST /predict (when configured)
-┌────────────────────────▼─────────────────────────────────────────┐
-│ FastAPI main.py                                                   │
-│   Claude (model chain) → heuristic.py                             │
-│   cache.py · optional Upstash Redis                               │
-└──────────────────────────────────────────────────────────────────┘
+extension/
+  manifest.json                 Chrome extension manifest (Manifest V3)
+  background/service-worker.js  Judging (Claude or keywords), session totals, canvas calls, check tracking
+  content/content.js            Finds posts on X, skips ads/replies/your own posts, notes when a check ends
+  content/tweet-widget.js       The panel under each post, the board picker, the result view
+  content/session-widget.js     The corner meter and the list of checks
+  content/content.css           Styles
+  popup/                        The FeedCheck menu
+backend/                        An older optional server (see below)
 ```
 
----
-
-## Data Shape
-
-Every tweet analysis returns:
-
-```json
-{
-  "value": {
-    "learning": 0.25,
-    "entertainment": 0.75,
-    "connection": 0.10,
-    "waste": 0.0
-  },
-  "stress": 0.25,
-  "viewpoints": ["sports/entertainment"],
-  "time_cost_seconds": 15,
-  "verdict": "Boxing drama with emotional twist delivers solid sports entertainment value."
-}
-```
-
-Session state tracks cumulative metrics:
-
-| Metric | Derivation |
-|--------|------------|
-| Doom-scroll score | `(totalStress / tweetCount) * 100` → 0-100 |
-| Time-value ratio | `timeWellSpent / timeSpent` → 0-1 |
-| Echo chamber score | `viewpointsSeen.length / 12` → 0-1 |
-
----
-
-## File Structure
-
-```
-├── extension/
-│   ├── manifest.json
-│   ├── background/
-│   │   ├── service-worker.js       # prediction routing, Claude, heuristic, session state
-│   │   ├── config.example.js       # copy → config.local.js (gitignored)
-│   │   └── config.local.js         # FEEDCHECK_HOSTED_ENDPOINT (do not commit)
-│   ├── content/
-│   │   ├── content.js              # tweet injection, widget wiring, MutationObserver
-│   │   ├── tweet-widget.js         # per-tweet analysis widget (pure DOM/CSS)
-│   │   ├── session-widget.js       # floating session dashboard with arc gauges
-│   │   └── content.css             # fc-* classes, teal/amber/red palette
-│   ├── popup/
-│   │   ├── popup.html              # settings + session stats
-│   │   └── popup.js
-│   └── assets/
-│
-├── backend/
-│   ├── main.py                     # FastAPI /predict, /health
-│   ├── heuristic.py                # keyword-based fallback engine
-│   ├── cache.py                    # Redis/Upstash or in-memory LRU
-│   ├── modal_app.py                # Modal deployment config
-│   ├── requirements.txt
-│   └── tests/
-│
-└── README.md
-```
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|------------|
-| Extension | Chrome Manifest V3, vanilla JS, pure CSS/DOM (no frameworks) |
-| Analysis | Claude (Anthropic) for semantic understanding, keyword heuristic fallback |
-| UI | Per-tweet widget + floating session dashboard with CSS conic-gradient gauges |
-| Session | `chrome.storage.session` (persists across service worker hibernation) |
-| Backend | FastAPI, optional Anthropic, optional Upstash Redis cache |
-
----
-
-## Viewpoint Buckets
-
-FeedCheck classifies tweets into 12 viewpoint categories for echo chamber detection:
-
-`tech optimism` · `tech skepticism` · `political left` · `political right` · `finance/crypto` · `health mainstream` · `health alternative` · `culture progressive` · `culture traditional` · `science/academic` · `sports/entertainment` · `personal/lifestyle`
-
----
-
-## Alert Thresholds
-
-| Alert | Trigger |
-|-------|---------|
-| Stress | Doom-scroll score > 60 after 5+ tweets |
-| Echo chamber | Viewpoint diversity < 20% after 15+ tweets |
-| Time waste | Value ratio < 30% after 10+ tweets |
-
----
-
-## Design
-
-Dark background (`#08080a`), wellness-focused color palette:
-
-- **Teal `#00bfa5`** — positive, good value, low stress
-- **Amber `#ffab00`** — caution, moderate
-- **Red `#ff1744`** — alerts, high stress, waste
-- **Fonts:** Inter (UI) + JetBrains Mono (data)
-
----
+The `backend` folder is an optional FastAPI server from the earlier version. It still returns the old wellness scores, not Substance and Hype, so FeedCheck does not use it unless you set a Backend URL.
 
 ## License
 
@@ -199,4 +101,4 @@ MIT
 
 ---
 
-<sub>FeedCheck is a remix of [Mindmap](https://github.com/michaelmazilu/mindmap) by Michael Mazilu — a Chrome extension that predicted brain region activations from tweets using Three.js and TRIBE v2. The injection architecture (MutationObserver, service worker routing, 3-tier fallback) was preserved; the analysis layer, UI, and data model were fully replaced.</sub>
+<sub>FeedCheck began as a remix of [Mindmap](https://github.com/michaelmazilu/mindmap) by Michael Mazilu, a Chrome extension that predicted brain region activations from tweets. The injection approach (MutationObserver, service worker routing, fallbacks) was kept; the analysis, UI and data were replaced.</sub>
