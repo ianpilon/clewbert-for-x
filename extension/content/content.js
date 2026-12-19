@@ -105,7 +105,8 @@
     const photo = extractImages(tweetEl)[0];
     const avatar = tweetEl.querySelector('[data-testid="Tweet-User-Avatar"] img');
     const image = photo || (avatar ? avatar.src.replace('_normal', '_400x400') : '');
-    return { url: href ? `https://x.com${href}` : location.href, author, text, image };
+    const handle = href ? href.split('/')[1] : '';
+    return { url: href ? `https://x.com${href}` : location.href, author, handle, text, image };
   }
 
   // The post's pictures (not the author's avatar), at a size a model can read, for Claude mode.
@@ -177,6 +178,7 @@
         widgetMap.set(tweetEl, widget);
         widgetsByUrl.set(post.url, widget);
         applyCheckState(widget);
+        watchForMatch(wrapper, widget, post);
         if (sessionStorage.getItem('fc_view_result') === post.url) {   // arrived here from "View result"
           sessionStorage.removeItem('fc_view_result');
           widget.showResult();
@@ -261,6 +263,30 @@
       if (err || !response || !response.data) return;
       sessionWidget.update(response.data);
     });
+  }
+
+  // ── Which of your watched boards a post fits: asked once you have looked at it for a moment ──
+
+  const DWELL_MS = 1500;   // a post you stop on, not one you scroll straight past
+
+  function watchForMatch(wrapper, widget, post) {
+    let timer = null;
+    const ask = (retry) => {
+      widget.setMatch({ pending: true });
+      safeRuntimeSendMessage({ type: 'FEEDCHECK_MATCH', post }, (response, err) => {
+        const m = response && response.data;
+        if (err || !m || m.skipped) { widget.setMatch(null); return; }
+        if (m.busy && !retry) { setTimeout(() => ask(true), 20000); return; }   // the voice or another post had the model: once more
+        widget.setMatch(m);
+      });
+    };
+    const io = new IntersectionObserver((entries) => {
+      const seen = entries.some(e => e.isIntersecting);
+      clearTimeout(timer);
+      if (!seen) return;
+      timer = setTimeout(() => { io.disconnect(); ask(false); }, DWELL_MS);
+    }, { threshold: 0.6 });
+    io.observe(wrapper);
   }
 
   // ── Canvas checks: state in every panel, the corner meter, and a note when one ends ──

@@ -103,3 +103,143 @@ for (const el of Object.values(canvasEls)) el.addEventListener('input', saveCanv
 
 loadSettings();
 loadSession();
+
+
+// ── Boards to watch, what you do, also look for, this week ──
+
+let watch = null;
+let allBoards = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function saveWatch() {
+  chrome.runtime.sendMessage({ type: 'FEEDCHECK_WATCH_SET', watch });
+}
+
+function loadBoards(cb) {
+  if (allBoards) return cb(allBoards);
+  chrome.runtime.sendMessage({ type: 'FEEDCHECK_CANVAS_BOARDS' }, (r) => {
+    if (!r || r.error || !r.data) return cb(null, (r && r.error) || 'Your boards could not be loaded.');
+    allBoards = r.data;
+    cb(allBoards);
+  });
+}
+
+// A search box that lists matching boards; pick(board) is called with {id, name}
+function boardSearch(input, results, pick, buttonText) {
+  input.addEventListener('input', () => {
+    const q = input.value.trim().toLowerCase();
+    results.innerHTML = '';
+    if (!q) return;
+    loadBoards((boards, err) => {
+      if (!boards) { results.appendChild(el('div', 'hint', err)); return; }
+      const shown = boards.filter(b => b.name.toLowerCase().includes(q)).slice(0, 6);
+      if (!shown.length) results.appendChild(el('div', 'hint', 'No board has that name.'));
+      for (const b of shown) {
+        const row = el('div', 'pick-row');
+        row.appendChild(el('span', '', b.name));
+        const btn = el('button', 'pick-btn', buttonText);
+        btn.addEventListener('click', () => { pick({ id: b.id, name: b.name }); input.value = ''; results.innerHTML = ''; });
+        row.appendChild(btn);
+        results.appendChild(row);
+      }
+    });
+  });
+}
+
+function drawWatchList() {
+  const list = document.getElementById('watchList');
+  list.innerHTML = '';
+  if (!watch.boards.length) list.appendChild(el('div', 'hint', 'No boards yet. Search below and press Watch.'));
+  for (const b of watch.boards) {
+    const row = el('div', 'pick-row');
+    row.appendChild(el('span', '', b.name));
+    const btn = el('button', 'pick-btn quiet', 'Stop');
+    btn.addEventListener('click', () => { watch.boards = watch.boards.filter(x => x.id !== b.id); saveWatch(); drawWatchList(); });
+    row.appendChild(btn);
+    list.appendChild(row);
+  }
+}
+
+function drawKinds() {
+  const box = document.getElementById('kinds');
+  box.innerHTML = '';
+  const kinds = [
+    ['ideas', 'Post ideas', 'Angles for posts of your own'],
+    ['leads', 'Leads', 'People with the problem you solve'],
+    ['signals', 'Market signals', 'News about competitors, customers, prices or rules'],
+  ];
+  for (const [key, word, hint] of kinds) {
+    const wrap = el('div');
+    const row = el('label', 'kind-row');
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = watch.wants[key] !== false;
+    cb.addEventListener('change', () => { watch.wants = { ...watch.wants, [key]: cb.checked }; saveWatch(); });
+    row.appendChild(cb);
+    row.appendChild(el('span', '', `${word}: ${hint}`));
+    wrap.appendChild(row);
+    const d = watch.dest[key];
+    const dest = el('div', 'pick-row');
+    dest.appendChild(el('span', 'hint', d ? `Add goes to: ${d.name}` : 'Add asks which board, each time'));
+    if (d) {
+      const clear = el('button', 'pick-btn quiet', 'Ask each time');
+      clear.addEventListener('click', () => { watch.dest = { ...watch.dest, [key]: null }; saveWatch(); drawKinds(); });
+      dest.appendChild(clear);
+    }
+    wrap.appendChild(dest);
+    const input = el('input', 'text-input');
+    input.placeholder = `Board for ${word.toLowerCase()}`;
+    const results = el('div');
+    boardSearch(input, results, (b) => { watch.dest = { ...watch.dest, [key]: b }; saveWatch(); drawKinds(); }, 'Use');
+    wrap.appendChild(input);
+    wrap.appendChild(results);
+    box.appendChild(wrap);
+  }
+}
+
+function drawWeek() {
+  chrome.runtime.sendMessage({ type: 'FEEDCHECK_WEEK' }, (r) => {
+    const box = document.getElementById('week');
+    box.innerHTML = '';
+    const w = r && r.data;
+    if (!w || !w.posts) { box.appendChild(el('div', 'hint', 'Nothing yet this week: posts you stop on are matched as you scroll.')); return; }
+    box.appendChild(el('div', 'week-line', `${w.posts} posts matched against your boards in the last 7 days.`));
+    box.appendChild(el('div', 'week-title', 'Boards fed'));
+    for (const b of w.boards) {
+      const who = b.accounts.length ? `, mostly from @${b.accounts.join(', @')}` : '';
+      box.appendChild(el('div', 'week-line', `${b.name}: ${b.matched} fit, ${b.saved} added${who}`));
+    }
+    box.appendChild(el('div', 'week-title', 'Found'));
+    box.appendChild(el('div', 'week-line', `Post ideas ${w.found.idea} (added ${w.saved.idea || 0}) · Leads ${w.found.lead} (added ${w.saved.lead || 0}) · Market signals ${w.found.signal} (added ${w.saved.signal || 0})`));
+    if (w.feeders.length) {
+      box.appendChild(el('div', 'week-title', 'Accounts that fed your boards most'));
+      box.appendChild(el('div', 'week-line', w.feeders.map(a => `@${a.handle} (${a.fits})`).join(' · ')));
+    }
+    if (w.neverFit.length) {
+      box.appendChild(el('div', 'week-title', 'Seen 5 or more times, never fit a board'));
+      box.appendChild(el('div', 'week-line', w.neverFit.map(a => `@${a.handle} (${a.seen})`).join(' · ')));
+    }
+  });
+}
+
+chrome.runtime.sendMessage({ type: 'FEEDCHECK_WATCH_GET' }, (r) => {
+  watch = r && r.data;
+  if (!watch) return;
+  drawWatchList();
+  boardSearch(document.getElementById('watchSearch'), document.getElementById('watchResults'), (b) => {
+    if (!watch.boards.some(x => x.id === b.id)) watch.boards.push(b);
+    saveWatch();
+    drawWatchList();
+  }, 'Watch');
+  const about = document.getElementById('about');
+  about.value = watch.about;
+  about.addEventListener('input', () => { watch.about = about.value; saveWatch(); });
+  drawKinds();
+});
+document.getElementById('weekBox').addEventListener('toggle', (e) => { if (e.target.open) drawWeek(); });

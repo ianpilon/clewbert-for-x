@@ -468,6 +468,7 @@ async function canvasSave(boardId, post, check) {
 
   const stamp = Date.now().toString(36);
   const lines = [`${post.author || 'A post on X'}:`, post.text];
+  if (post.extra) lines.push('', post.extra);   // "Post idea: …", "Lead: …", "Market signal: …" or "Remix: …"
   if (post.claim) lines.push('', `Claim: ${post.claim}`);
   if (post.proof) lines.push(`What would prove it: ${post.proof}`);
   const link = {
@@ -482,6 +483,7 @@ async function canvasSave(boardId, post, check) {
   });
 
   const open = await boardLink(boardId);
+  await recordEvent({ kind: 'save', handle: post.handle || '', board: boardId, boardName: meta.name, what: check ? 'check' : (post.what || 'post') });
   if (!check) return { boardName: meta.name, link: open };
 
   const started = await canvasFetch(`agents/${boardId}`, {
@@ -539,6 +541,123 @@ async function pollChecks() {
   await updateCheckBadge(still);
 }
 
+// ── Matching posts to the boards you watch (on your canvas, local model) ──
+
+const ABOUT_STARTER = 'I run VoiceClaw. I build business memory and voice agents for small and mid-sized businesses (SMBs), ' +
+  'such as trades, trucking and field service: a paid assessment first, then a pilot and a monthly fee. ' +
+  'My audience for posts: owners of SMBs.';
+
+async function getWatch() {
+  const { feedcheck_watch: w } = await chrome.storage.local.get('feedcheck_watch');
+  return {
+    boards: [],                                          // [{id, name}] the boards you chose to watch
+    about: ABOUT_STARTER,                                // what you do, in your words
+    wants: { ideas: true, leads: true, signals: true },
+    dest: { ideas: null, leads: null, signals: null },   // {id, name} board each kind goes to with one click
+    ...(w || {}),
+  };
+}
+
+const matchQueue = [];   // newest first: the post you are looking at now matters more than one you scrolled past
+let matchBusy = false;
+const MATCH_QUEUE_MAX = 8;
+
+function canvasMatch(post) {
+  return new Promise((resolve) => {
+    matchQueue.unshift({ post, resolve });
+    while (matchQueue.length > MATCH_QUEUE_MAX) matchQueue.pop().resolve({ skipped: true });
+    drainMatches();
+  });
+}
+
+async function drainMatches() {
+  if (matchBusy || !matchQueue.length) return;
+  matchBusy = true;
+  const { post, resolve } = matchQueue.shift();
+  try {
+    const w = await getWatch();
+    if (!w.boards.length) {
+      resolve({ noBoards: true });
+    } else {
+      const answer = await canvasFetch('feed/match', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          post: { url: post.url, author: post.author, text: post.text },
+          boards: w.boards.map(b => b.id),
+          about: w.about,
+          wants: w.wants,
+        }),
+      });
+      if (!answer.busy) {
+        await recordEvent({
+          kind: 'match', handle: post.handle || '', author: post.author || '',
+          fits: (answer.fits || []).map(f => ({ board: f.board, name: f.name, fit: f.fit })),
+          idea: !!answer.post_idea, lead: !!answer.lead, signal: !!answer.signal,
+        }, post.url);
+      }
+      resolve({ ...answer, dest: w.dest });
+    }
+  } catch (e) {
+    resolve({ error: e.message });
+  }
+  matchBusy = false;
+  drainMatches();
+}
+
+// ── The week: which boards got fed, by which accounts ──
+
+const EVENTS_KEEP_DAYS = 14;
+
+async function recordEvent(ev, postUrl) {
+  const { feedcheck_events: events = [] } = await chrome.storage.local.get('feedcheck_events');
+  if (postUrl && ev.kind === 'match' && events.some(e => e.kind === 'match' && e.url === postUrl)) return;   // a post counts once
+  const cutoff = Date.now() - EVENTS_KEEP_DAYS * 864e5;
+  const kept = events.filter(e => e.t >= cutoff).slice(-4000);
+  kept.push({ ...ev, url: postUrl || ev.url || '', t: Date.now() });
+  await chrome.storage.local.set({ feedcheck_events: kept });
+}
+
+async function weekSummary() {
+  const { feedcheck_events: events = [] } = await chrome.storage.local.get('feedcheck_events');
+  const w = await getWatch();
+  const since = Date.now() - 7 * 864e5;
+  const week = events.filter(e => e.t >= since);
+  const boards = new Map(w.boards.map(b => [b.id, { id: b.id, name: b.name, matched: 0, saved: 0, accounts: {} }]));
+  const accounts = {};
+  const found = { idea: 0, lead: 0, signal: 0 };
+  const saved = { idea: 0, lead: 0, signal: 0, check: 0, post: 0 };
+  for (const e of week) {
+    if (e.kind === 'match') {
+      const a = accounts[e.handle] = accounts[e.handle] || { handle: e.handle, author: e.author, seen: 0, fits: 0 };
+      a.seen += 1;
+      if (e.fits.length) a.fits += 1;
+      for (const f of e.fits) {
+        if (!boards.has(f.board)) boards.set(f.board, { id: f.board, name: f.name, matched: 0, saved: 0, accounts: {} });
+        const b = boards.get(f.board);
+        b.matched += 1;
+        b.accounts[e.handle] = (b.accounts[e.handle] || 0) + 1;
+      }
+      for (const k of ['idea', 'lead', 'signal']) if (e[k]) found[k] += 1;
+    } else if (e.kind === 'save') {
+      if (boards.has(e.board)) boards.get(e.board).saved += 1;
+      saved[e.what] = (saved[e.what] || 0) + 1;
+    }
+  }
+  const list = Object.values(accounts).filter(a => a.handle);
+  return {
+    posts: week.filter(e => e.kind === 'match').length,
+    boards: [...boards.values()].map(b => ({
+      ...b,
+      accounts: Object.entries(b.accounts).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([h]) => h),
+    })).sort((x, y) => y.matched - x.matched),
+    feeders: list.filter(a => a.fits).sort((x, y) => y.fits - x.fits).slice(0, 5),
+    neverFit: list.filter(a => !a.fits && a.seen >= 5).sort((x, y) => y.seen - x.seen).slice(0, 5),
+    found,
+    saved,
+  };
+}
+
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'feedcheck-checks') pollChecks();
 });
@@ -592,6 +711,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       (data) => sendResponse({ data }),
       (e) => sendResponse({ error: e.message }),
     );
+    return true;
+  }
+
+  if (message.type === 'FEEDCHECK_MATCH') {   // which watched boards a post fits, and any idea, lead or signal
+    canvasMatch(message.post).then((data) => sendResponse({ data }));
+    return true;
+  }
+
+  if (message.type === 'FEEDCHECK_WATCH_GET') {
+    getWatch().then((data) => sendResponse({ data }));
+    return true;
+  }
+
+  if (message.type === 'FEEDCHECK_WATCH_SET') {
+    getWatch().then(async (w) => {
+      await chrome.storage.local.set({ feedcheck_watch: { ...w, ...message.watch } });
+      sendResponse({ data: true });
+    });
+    return true;
+  }
+
+  if (message.type === 'FEEDCHECK_WEEK') {
+    weekSummary().then((data) => sendResponse({ data }));
     return true;
   }
 

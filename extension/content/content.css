@@ -413,6 +413,58 @@
   margin-bottom: 4px;
 }
 
+.fc-match {
+  padding: 4px 0 2px;
+}
+
+.fc-board-label {
+  min-width: 0;
+  width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-match-quiet {
+  font-size: 11px;
+  color: rgba(150, 150, 158, 0.9);
+  padding: 4px 12px;
+}
+
+.fc-match-why {
+  font-size: 11px;
+  color: rgba(170, 170, 178, 0.95);
+  padding: 0 12px 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fc-match-remix {
+  font-size: 11px;
+  color: rgba(235, 235, 240, 0.95);
+  padding: 2px 12px 6px;
+}
+
+.fc-match-kind {
+  font-size: 11px;
+  padding: 3px 12px 5px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fc-kind-idea { color: #b39dff; }
+.fc-kind-lead { color: #ffcc66; }
+.fc-kind-signal { color: #7fc8ff; }
+
+.fc-btn-small {
+  padding: 2px 8px;
+  font-size: 10px;
+}
+
 .fc-time-cost {
   font-family: 'JetBrains Mono', monospace;
   font-size: 10px;

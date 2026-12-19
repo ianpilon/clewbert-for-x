@@ -2,8 +2,8 @@
 
 /**
  * FeedCheck per-tweet widget — pure DOM/CSS, no WebGL.
- * Shows a compact verdict + substance dot below each tweet,
- * expandable to the Substance bar and the claim worth checking.
+ * Shows a compact verdict + substance dot below each tweet, then which of your
+ * watched boards the post fits, the claim worth checking, and canvas actions.
  */
 
 // eslint-disable-next-line no-unused-vars
@@ -58,36 +58,12 @@ class FeedCheckTweetWidget {
     detail.className = 'fc-detail fc-detail-open';
     this._detail = detail;
 
-    if (!d.insufficient) {
-      // Substance bar
-      const barsWrap = document.createElement('div');
-      barsWrap.className = 'fc-bars';
-      const bars = [
-        { label: 'Substance', val: substance, color: '#00bfa5' },
-      ];
-      for (const bar of bars) {
-        const row = document.createElement('div');
-        row.className = 'fc-bar-row';
-        const label = document.createElement('span');
-        label.className = 'fc-bar-label';
-        label.textContent = bar.label;
-        const track = document.createElement('div');
-        track.className = 'fc-bar-track';
-        const fill = document.createElement('div');
-        fill.className = 'fc-bar-fill';
-        fill.style.width = `${Math.round(bar.val * 100)}%`;
-        fill.style.background = bar.color;
-        track.appendChild(fill);
-        const pct = document.createElement('span');
-        pct.className = 'fc-bar-pct';
-        pct.textContent = `${Math.round(bar.val * 100)}%`;
-        row.appendChild(label);
-        row.appendChild(track);
-        row.appendChild(pct);
-        barsWrap.appendChild(row);
-      }
-      detail.appendChild(barsWrap);
+    // Which of your watched boards this post fits: filled in by setMatch once you have looked at the post
+    this._matchSlot = document.createElement('div');
+    this._matchSlot.className = 'fc-match';
+    detail.appendChild(this._matchSlot);
 
+    if (!d.insufficient) {
       // The claim someone could check, and what would prove it
       if (d.claim) {
         const claim = document.createElement('div');
@@ -143,7 +119,8 @@ class FeedCheckTweetWidget {
   }
 
   // A board picker inside the panel: the 5 boards you changed last, or every board matching what you type.
-  _openPicker(check) {
+  _openPicker(check, opts) {
+    this._pickOpts = opts || null;   // {extra, what} when saving a post idea, lead or signal
     const slot = this._pickerSlot;
     if (slot.firstChild) { slot.innerHTML = ''; return; }   // a second click closes it
     const box = document.createElement('div');
@@ -202,7 +179,8 @@ class FeedCheckTweetWidget {
   _sendToBoard(board, check) {
     this._pickerSlot.innerHTML = '';
     this._status.textContent = check ? `Starting a check on ${board.name}…` : `Saving to ${board.name}…`;
-    const post = { ...this.post, claim: this.data.claim || '', proof: this.data.proof || '' };
+    const o = this._pickOpts || {};
+    const post = { ...this.post, claim: this.data.claim || '', proof: this.data.proof || '', extra: o.extra || '', what: o.what || 'post' };
     this.send({ type: 'FEEDCHECK_CANVAS_SAVE', boardId: board.id, post, check }, (response, err) => {
       if (err || !response || response.error) {
         this._status.textContent = (response && response.error) || (err && err.message) || 'Not saved: the canvas could not be reached.';
@@ -229,6 +207,106 @@ class FeedCheckTweetWidget {
     a.rel = 'noopener';
     a.textContent = name;
     this._status.appendChild(a);
+  }
+
+  // ── Board fits, remix, post idea, lead, signal ──
+
+  _line(cls, text) {
+    const el = document.createElement('div');
+    el.className = cls;
+    el.textContent = text;
+    this._matchSlot.appendChild(el);
+    return el;
+  }
+
+  // One click: the post goes to this board with the line saying why; the button becomes "Added to <board>"
+  _addButton(holder, board, extra, what) {
+    const b = document.createElement('button');
+    b.className = 'fc-btn fc-btn-quiet fc-btn-small';
+    b.textContent = board ? `Add to ${board.name}` : 'Add to a board';
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!board) { this._openPicker(false, { extra, what }); return; }
+      b.disabled = true;
+      b.textContent = `Adding to ${board.name}…`;
+      const post = { ...this.post, claim: this.data.claim || '', proof: this.data.proof || '', extra, what };
+      this.send({ type: 'FEEDCHECK_CANVAS_SAVE', boardId: board.id, post, check: false }, (response, err) => {
+        if (err || !response || response.error) {
+          b.disabled = false;
+          b.textContent = `Not added: ${(response && response.error) || (err && err.message) || 'the canvas could not be reached'}`;
+          return;
+        }
+        const done = document.createElement('span');
+        done.className = 'fc-action-status';
+        done.textContent = 'Added to ';
+        const a = document.createElement('a');
+        a.className = 'fc-link';
+        a.href = response.data.link;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = response.data.boardName;
+        done.appendChild(a);
+        b.replaceWith(done);
+      });
+    });
+    holder.appendChild(b);
+  }
+
+  setMatch(m) {
+    const slot = this._matchSlot;
+    if (!slot) return;
+    slot.innerHTML = '';
+    if (!m) return;
+    if (m.pending) {
+      const el = this._line('fc-match-quiet', 'Matching against the boards you watch…');
+      el.insertBefore(Object.assign(document.createElement('span'), { className: 'fc-spinner' }), el.firstChild);
+      return;
+    }
+    if (m.noBoards) { this._line('fc-match-quiet', 'Choose boards to watch in the FeedCheck menu to see which of your projects a post fits.'); return; }
+    if (m.error) { this._line('fc-match-quiet', `Board matching: ${m.error}`); return; }
+    if (m.busy) { this._line('fc-match-quiet', 'Your canvas was busy, so this post was not matched.'); return; }
+
+    const fits = m.fits || [];
+    if (!fits.length && !m.post_idea && !m.lead && !m.signal) {
+      this._line('fc-match-quiet', 'Not related to the boards you watch');
+      return;
+    }
+    fits.forEach((f, i) => {
+      const row = document.createElement('div');
+      row.className = 'fc-bar-row';
+      const label = document.createElement('span');
+      label.className = 'fc-bar-label fc-board-label';
+      label.textContent = f.name;
+      label.title = f.name;
+      const track = document.createElement('div');
+      track.className = 'fc-bar-track';
+      const fill = document.createElement('div');
+      fill.className = 'fc-bar-fill';
+      fill.style.width = `${Math.round(f.fit * 100)}%`;
+      fill.style.background = '#00bfa5';
+      track.appendChild(fill);
+      const pct = document.createElement('span');
+      pct.className = 'fc-bar-pct';
+      pct.textContent = `${Math.round(f.fit * 100)}%`;
+      row.appendChild(label);
+      row.appendChild(track);
+      row.appendChild(pct);
+      slot.appendChild(row);
+      const why = this._line('fc-match-why', f.why);
+      const extra = [`Fits ${f.name}: ${f.why}`, i === 0 && m.remix ? `Remix: ${m.remix}` : ''].filter(Boolean).join('\n');
+      this._addButton(why, { id: f.board, name: f.name }, extra, 'post');
+    });
+    if (m.remix) this._line('fc-match-remix', `Remix: ${m.remix}`);
+    const kinds = [
+      ['post_idea', 'Post idea', 'ideas', 'idea'],
+      ['lead', 'Lead', 'leads', 'lead'],
+      ['signal', 'Market signal', 'signals', 'signal'],
+    ];
+    for (const [key, word, dest, what] of kinds) {
+      if (!m[key]) continue;
+      const el = this._line(`fc-match-kind fc-kind-${what}`, `${word}: ${m[key]}`);
+      this._addButton(el, (m.dest || {})[dest], `${word}: ${m[key]}`, what);
+    }
   }
 
   // A check on this post: running, waiting on you, or done. Replaces the "Check it" button.

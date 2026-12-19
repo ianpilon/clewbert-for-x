@@ -1,15 +1,18 @@
-# FeedCheck: check the claims you read on X
+# FeedCheck: find material for your own projects on X
 
-A Chrome extension that reads each post in your X feed, tells you how much real, checkable information it has, and pulls out the one claim worth checking. One click sends that claim to your own canvas, where an agent researches whether it holds up, and you get a note on X when the answer is in.
+A Chrome extension that reads the posts you stop on in your X feed and tells you which of your own projects each one is useful for. It matches posts against the boards you choose on your Context Canvas, suggests how you could remix the post into that work, spots ideas for posts of your own, possible customers and news about your market, and files any of them on a board in one click. When a post makes a claim worth checking, one more click has an agent research it on your canvas.
 
-It was built for one habit: you see a bold claim, you go research it, and you paste the post into a canvas to work on it. FeedCheck does that step for you while you keep scrolling.
+It was built for one habit: reading X for your projects and pasting posts into a canvas to work on them. FeedCheck does that step for you while you keep scrolling.
 
 ---
 
 ## What you see under each post
 
-- **A verdict**: one plain sentence on whether the post is worth your attention.
-- **Substance**: how much specific, checkable information the post gives (facts, numbers, names, links to code, papers or data). Concrete facts count even when the tone is promotional.
+- **A verdict**: one plain sentence on whether the post is worth your attention. Its dot is green when the post has real, checkable information, amber with some, grey with little.
+- **Which of your boards it fits** (up to two), each with a bar for how well it fits, a few words on why, and **Add to *board***.
+- **Remix**: one concrete way to use the post in the best-fitting board's work.
+- **Post idea**, **Lead** and **Market signal**, when the post is one: an angle for a post of your own, a person with the problem you solve, or news about competitors, customers, prices or rules in your market. Each has **Add to *board***.
+- Posts that fit none of your boards say so in one grey line.
 - **Claim** and **What would prove it**: the one claim in the post someone could check, in plain words, and what evidence would settle it.
 - **Check it** and **Save to a board**: see [Your canvas](#your-canvas-check-it-and-save-to-a-board).
 
@@ -22,6 +25,16 @@ What FeedCheck leaves alone, or treats differently:
 - **Your own posts and replies** are skipped.
 - **Posts cut off at "Show more"** are judged on the part shown, and the panel says so. Open **Show more** and FeedCheck judges the whole post again.
 - **Pictures**: in Claude mode, up to two of the post's pictures go along, so claims made in screenshots and charts are read too.
+
+## How matching works, and why your boards stay private
+
+You choose the boards FeedCheck watches in its menu (**Boards to watch**). When you stop on a post for a moment, FeedCheck sends that post, and only the post, to your canvas. The canvas compares it with short summaries of your watched boards on the model on your own machines, never an outside provider, and answers in a few seconds. Board contents never leave your machines, and matching costs nothing per post. Posts you scroll straight past are not sent.
+
+In the menu you also write **What you do** (used to spot post ideas, leads and signals), switch each of those on or off under **Also look for**, and pick the board each one goes to with one click, or leave it to ask each time.
+
+## This week
+
+The menu's **This week** shows, for the last 7 days: how many posts were matched, which boards got fed and by which accounts, how many post ideas, leads and signals were found and added, the accounts that fed your boards most, and the accounts you saw 5 or more times that never fit a board. That tells you who to read closely and who to mute, judged by your projects, not by engagement.
 
 ## The corner meter
 
@@ -65,6 +78,7 @@ git clone https://github.com/ianpilon/inline-x-post-analysis-chrome-extention.gi
 
 - **On** and **Auto-expand**.
 - **Session**: posts judged, the substance share, and **Reset Session**.
+- **Boards to watch**, **What you do**, **Also look for** and **This week**: see above.
 - **Use your own model**: your **Claude key** (Claude mode), or a **Backend URL** for your own server. The line at the bottom of the menu says which mode is running: **Claude mode**, **Your own server** or **Keyword mode (free)**.
 - **Your canvas**: the canvas address and the Cloudflare service token's Client ID and Client Secret.
 
