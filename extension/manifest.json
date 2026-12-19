@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "FeedCheck",
+  "name": "Clewbert for X",
   "version": "2.0.0",
   "description": "Shows how much real information each post on X has and the claim worth checking, and sends claims to your canvas for an agent to check.",
   "permissions": [
@@ -12,8 +12,11 @@
     "https://x.com/*",
     "https://twitter.com/*",
     "https://*.modal.run/*",
-    "https://api.anthropic.com/*",
-    "https://context-canvas.voiceclaw.ca/*"
+    "https://api.anthropic.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
   ],
   "background": {
     "service_worker": "background/service-worker.js"

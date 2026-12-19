@@ -1,7 +1,7 @@
 /* global chrome */
 
 /**
- * FeedCheck session widget — floating bottom-right dashboard.
+ * Clewbert for X session widget — floating bottom-right dashboard.
  * Shows the share of posts with substance, and the checks running on your canvas.
  * Expandable to show detailed stats. Fires alert banners at thresholds.
  */
@@ -24,7 +24,7 @@ class FeedCheckSessionWidget {
     header.className = 'fc-dash-header';
     const title = document.createElement('span');
     title.className = 'fc-dash-title';
-    title.textContent = 'FeedCheck Session';
+    title.textContent = 'Clewbert for X';
     const reset = document.createElement('button');
     reset.className = 'fc-dash-reset';
     reset.textContent = 'Reset';

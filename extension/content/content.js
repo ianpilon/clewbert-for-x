@@ -50,7 +50,7 @@
         if (le) {
           const msg = le.message || String(le);
           if (/context invalidated|extension context/i.test(msg)) {
-            callback(null, new Error('FeedCheck was reloaded — refresh this page (F5)'));
+            callback(null, new Error('Clewbert for X was reloaded: refresh this page'));
             return;
           }
           callback(null, new Error(msg));
@@ -85,7 +85,7 @@
     return textEl.innerText.trim();
   }
 
-  // A FeedCheck panel sits inside X's post, and X opens the post on any click in it. Keep clicks in the panel.
+  // A panel sits inside X's post, and X opens the post on any click in it. Keep clicks in the panel.
   function makeWrapper() {
     const wrapper = document.createElement('div');
     wrapper.className = 'fc-wrapper';

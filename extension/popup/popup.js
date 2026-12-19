@@ -101,6 +101,25 @@ function saveCanvas() {
 }
 for (const el of Object.values(canvasEls)) el.addEventListener('input', saveCanvas);
 
+// Chrome lets the extension reach your Clewbert only after you allow that address, once (a click is needed to ask)
+const accessLine = document.getElementById('canvasAccess');
+const allowBtn = document.getElementById('canvasAllow');
+function originOf(url) { try { return new URL(url.trim()).origin; } catch (e) { return ''; } }
+function showAccess() {
+  const origin = originOf(canvasEls.url.value);
+  if (!origin) { accessLine.textContent = 'Enter the address, then allow access.'; allowBtn.hidden = true; return; }
+  chrome.permissions.contains({ origins: [`${origin}/*`] }, (ok) => {
+    accessLine.textContent = ok ? `Allowed to reach ${origin}` : `Not allowed to reach ${origin} yet`;
+    allowBtn.hidden = ok;
+  });
+}
+allowBtn.addEventListener('click', () => {
+  const origin = originOf(canvasEls.url.value);
+  if (origin) chrome.permissions.request({ origins: [`${origin}/*`] }, showAccess);
+});
+canvasEls.url.addEventListener('input', showAccess);
+chrome.storage.local.get('feedcheck_canvas', showAccess);
+
 loadSettings();
 loadSession();
 

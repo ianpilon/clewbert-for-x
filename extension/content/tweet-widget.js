@@ -1,7 +1,7 @@
 /* global chrome */
 
 /**
- * FeedCheck per-tweet widget — pure DOM/CSS, no WebGL.
+ * Clewbert for X per-post panel — pure DOM/CSS.
  * Shows a compact verdict + substance dot below each tweet, then which of your
  * watched boards the post fits, the claim worth checking, and canvas actions.
  */
@@ -445,7 +445,7 @@ class FeedCheckTweetWidget {
   setAccount(handle, a) {
     if (!a || a.posts < 5) return;
     this._account.textContent = `${a.promoShare}% promo over ${a.posts} posts`;
-    this._account.title = `Of the ${a.posts} posts by @${handle} FeedCheck has judged, ${a.promoShare}% were mostly promotion`;
+    this._account.title = `Of the ${a.posts} posts by @${handle} Clewbert for X has judged, ${a.promoShare}% were mostly promotion`;
     this._account.classList.toggle('fc-account-promo', a.promoShare >= 50);
   }
 
@@ -509,7 +509,7 @@ class FeedCheckTweetWidget {
       el.insertBefore(Object.assign(document.createElement('span'), { className: 'fc-spinner' }), el.firstChild);
       return;
     }
-    if (m.noBoards) { this._line('fc-match-quiet', 'Choose boards to watch in the FeedCheck menu to see which of your projects a post fits.'); return; }
+    if (m.noBoards) { this._line('fc-match-quiet', 'Choose boards to watch in the Clewbert for X menu to see which of your projects a post fits.'); return; }
     if (m.error) { this._line('fc-match-quiet', `Board matching: ${m.error}`); return; }
     if (m.busy) { this._line('fc-match-quiet', 'Your canvas was busy, so this post was not matched.'); return; }
 

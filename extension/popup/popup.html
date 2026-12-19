@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>FeedCheck</title>
+  <title>Clewbert for X</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -269,7 +269,7 @@
 </head>
 <body>
   <header class="hdr">
-    <h1>FeedCheck</h1>
+    <h1>Clewbert for X</h1>
     <span class="ver">v2.0.0</span>
   </header>
 
@@ -319,7 +319,7 @@
     <details class="advanced">
       <summary>Boards to watch</summary>
       <div class="adv-body">
-        <div class="hint">FeedCheck shows which of these boards a post fits, matched on your canvas with the model on your own machines. Board contents never leave them.</div>
+        <div class="hint">Shows which of these boards a post fits, matched by your Clewbert. With a model on your own machine there, board contents never leave it.</div>
         <div id="watchList"></div>
         <input type="text" class="text-input" id="watchSearch" placeholder="Search your boards to add one" spellcheck="false">
         <div id="watchResults"></div>
@@ -345,12 +345,17 @@
     </details>
 
     <details class="advanced">
-      <summary>Your canvas</summary>
+      <summary>Your Clewbert</summary>
       <div class="adv-body">
         <div>
-          <label for="canvasUrl">Canvas address</label>
-          <input type="text" class="text-input" id="canvasUrl" placeholder="https://context-canvas.voiceclaw.ca" spellcheck="false">
+          <label for="canvasUrl">Clewbert address</label>
+          <input type="text" class="text-input" id="canvasUrl" placeholder="http://localhost:8135 or https://your-clewbert.example.com" spellcheck="false">
         </div>
+        <div class="pick-row">
+          <span class="hint" id="canvasAccess">Enter the address, then allow access.</span>
+          <button class="pick-btn" id="canvasAllow">Allow access</button>
+        </div>
+        <div class="hint">Only if your Clewbert sits behind Cloudflare Access:</div>
         <div>
           <label for="canvasTokenId">Cloudflare access token: Client ID</label>
           <input type="text" class="text-input" id="canvasTokenId" placeholder="….access" spellcheck="false">

@@ -1,4 +1,4 @@
-// FeedCheck — service worker
+// Clewbert for X — service worker
 // Optional: `config.local.js` sets self.FEEDCHECK_HOSTED_ENDPOINT
 try {
   importScripts('config.local.js');
@@ -341,39 +341,38 @@ function enqueueRequest(tweetText, settings, images = [], who = {}) {
   });
 }
 
-// ── Canvas (Clewbert / Context Canvas) ───────────────────────────────
-// Saves posts to a board and starts checks there. The canvas sits behind Cloudflare Access, so every call carries a
-// Cloudflare service token (made in Zero Trust > Access > Service auth and allowed on the canvas's Access app).
+// ── Your Clewbert (the canvas) ────────────────────────────────────────
+// Saves posts to a board, matches posts to the boards you watch, and starts jobs there. The address is yours to enter,
+// and Chrome asks once for permission to reach it. A Cloudflare service token is needed only when Clewbert sits
+// behind Cloudflare Access (made in Zero Trust > Access > Service auth and allowed on that Access application).
 
-const CANVAS_DEFAULT_URL = 'https://context-canvas.voiceclaw.ca';
 const CHECK_ENDED = ['done', 'stopped', 'failed', 'unfinished', 'partial'];   // the canvas runner's ended states
 const CHECK_POLL_MINUTES = 0.5;
 
 async function getCanvasSettings() {
   const { feedcheck_canvas: c } = await chrome.storage.local.get('feedcheck_canvas');
-  return { url: CANVAS_DEFAULT_URL, tokenId: '', tokenSecret: '', ...(c || {}) };
+  return { url: '', tokenId: '', tokenSecret: '', ...(c || {}) };
 }
 
 async function canvasFetch(path, options = {}) {
   const c = await getCanvasSettings();
-  if (!c.tokenId || !c.tokenSecret) {
-    throw new Error('Add your canvas access token in the FeedCheck menu first.');
+  const base = (c.url || '').trim().replace(/\/$/, '');
+  if (!base) throw new Error('Add your Clewbert address in the Clewbert for X menu first.');
+  let origin;
+  try { origin = new URL(base).origin; } catch (e) { throw new Error('Your Clewbert address is not a web address. Check it in the menu.'); }
+  if (!(await chrome.permissions.contains({ origins: [`${origin}/*`] }))) {
+    throw new Error('Clewbert for X may not reach your Clewbert yet: open its menu, Your Clewbert, and press Allow access.');
   }
-  const base = c.url.replace(/\/$/, '');
-  const res = await fetch(`${base}/api/${path}`, {
-    ...options,
-    redirect: 'manual',   // Access answers a bad token with a redirect to its sign-in page
-    headers: {
-      ...(options.headers || {}),
-      'CF-Access-Client-Id': c.tokenId,
-      'CF-Access-Client-Secret': c.tokenSecret,
-      'X-Client': 'feedcheck',
-    },
-  });
+  const headers = { ...(options.headers || {}), 'X-Client': 'clewbert-for-x' };
+  if (c.tokenId && c.tokenSecret) {   // only for a Clewbert behind Cloudflare Access
+    headers['CF-Access-Client-Id'] = c.tokenId;
+    headers['CF-Access-Client-Secret'] = c.tokenSecret;
+  }
+  const res = await fetch(`${base}/api/${path}`, { ...options, redirect: 'manual', headers });   // Access answers a missing or bad token with a redirect
   if (res.type === 'opaqueredirect' || res.status === 401 || res.status === 403) {
-    throw new Error('The canvas did not accept the access token.');
+    throw new Error(c.tokenId ? 'Your Clewbert did not accept the access token.' : 'Your Clewbert asks for a sign-in: add its Cloudflare access token in the menu.');
   }
-  if (!res.ok) throw new Error(`The canvas answered with error ${res.status}.`);
+  if (!res.ok) throw new Error(`Your Clewbert answered with error ${res.status}.`);
   return res.json();
 }
 
@@ -493,7 +492,7 @@ async function canvasSave(boardId, post, check) {
   if (!meta) throw new Error('That board was not found. Reload X and try again.');
   const board = await canvasFetch(`boards/${boardId}`);
 
-  // X does not give its pages' previews to a server, so the card is built from what FeedCheck read on the page
+  // X does not give its pages' previews to a server, so the card is built from what the extension read on the page
   const u = boardUnit(board);
   const linkH = (post.image ? 270 : 132) * u;
   const noteH = 300 * u;
@@ -706,7 +705,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!sessionReady) await sessionReadyPromise;
         const settings = await getSettings();
         if (!settings.enabled) {
-          sendResponse({ error: 'FeedCheck is disabled' });
+          sendResponse({ error: 'Clewbert for X is switched off' });
           return;
         }
         const who = message.who || {};
