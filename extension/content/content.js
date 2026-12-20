@@ -451,8 +451,23 @@
     debounceTimer = setTimeout(scanForTweets, 300);
   }
 
+  // Light or dark: follow X's own theme (Light, Dim or Lights out) by reading the
+  // page colour, and put fc-light on <html> when it is light. X changes it without a reload.
+  function syncTheme() {
+    const m = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g);
+    if (!m) return;
+    const [r, g, b] = m.map(Number);
+    const light = (0.299 * r + 0.587 * g + 0.114 * b) > 128;
+    document.documentElement.classList.toggle('fc-light', light);
+  }
+
   function init() {
     loadSettings();
+
+    syncTheme();
+    const themeObserver = new MutationObserver(syncTheme);
+    themeObserver.observe(document.body, { attributes: true, attributeFilter: ['style', 'class'] });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
 
     mutationObserver.observe(document.body, {
       childList: true,

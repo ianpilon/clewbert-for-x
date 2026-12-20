@@ -744,3 +744,154 @@
 .fc-loading .fc-compact {
   opacity: 0.6;
 }
+
+/* ── Light mode ──────────────────────────────────────────────────────
+   Used when X is in its light theme (content.js puts fc-light on <html>).
+   Not a colour swap: the panel takes X's own paper look. Ink #0F1419,
+   grey #536471, the pale surface #F7F9F9 and hairlines #EFF3F4, with the
+   teal darkened to #00806E so text and bars stay readable on white.
+   Floating pieces (corner meter, check notes) become white cards that
+   lift with a soft shadow. */
+
+html.fc-light .fc-compact,
+html.fc-light .fc-ad {
+  background: #F7F9F9;
+  border-color: #EFF3F4;
+}
+html.fc-light .fc-compact:hover {
+  background: #EFF3F4;
+  border-color: #E1E8ED;
+}
+
+html.fc-light .fc-verdict { color: #0F1419; }
+html.fc-light .fc-verdict-loading,
+html.fc-light .fc-expand-arrow { color: #8B98A5; }
+
+html.fc-light .fc-mini-track,
+html.fc-light .fc-bar-track { background: #E1E8ED; }
+html.fc-light .fc-mini-fill,
+html.fc-light .fc-bar-fill { filter: brightness(0.82) saturate(1.15); }
+html.fc-light .fc-mini-label { color: #536471; }
+html.fc-light .fc-faint { opacity: 0.45; }
+@keyframes fc-pulse-light { 50% { background: rgba(0, 128, 110, 0.2); } }
+html.fc-light .fc-mini-pending .fc-mini-track { animation-name: fc-pulse-light; }
+
+html.fc-light .fc-account,
+html.fc-light .fc-bar-pct,
+html.fc-light .fc-time-cost,
+html.fc-light .fc-match-quiet,
+html.fc-light .fc-action-status,
+html.fc-light .fc-quick-label,
+html.fc-light .fc-picker-days,
+html.fc-light .fc-picker-note,
+html.fc-light .fc-picker-list,
+html.fc-light .fc-claim-proof,
+html.fc-light .fc-dash-check-line,
+html.fc-light .fc-gauge-label,
+html.fc-light .fc-dash-stat-label { color: #536471; }
+html.fc-light .fc-account-promo { color: #D0103A; }
+
+html.fc-light .fc-bar-label,
+html.fc-light .fc-match-why { color: #3E4A55; }
+html.fc-light .fc-claim,
+html.fc-light .fc-match-remix,
+html.fc-light .fc-result-body,
+html.fc-light .fc-picker-title,
+html.fc-light .fc-picker-row,
+html.fc-light .fc-dash-check-claim,
+html.fc-light .fc-dash-title,
+html.fc-light .fc-dash-stat-value,
+html.fc-light .fc-gauge-value,
+html.fc-light .fc-checks-chip { color: #0F1419; }
+
+html.fc-light .fc-kind-idea { color: #6A4BD8; }
+html.fc-light .fc-kind-lead { color: #A86A00; }
+html.fc-light .fc-kind-signal { color: #1D7CC4; }
+
+html.fc-light .fc-vp-label,
+html.fc-light .fc-picker-head,
+html.fc-light .fc-dash-checks-title { color: #00806E; }
+html.fc-light .fc-vp-pill {
+  background: rgba(0, 128, 110, 0.08);
+  border-color: rgba(0, 128, 110, 0.3);
+  color: #00806E;
+}
+html.fc-light .fc-vp-pill-ad {
+  background: rgba(244, 33, 46, 0.08);
+  border-color: rgba(244, 33, 46, 0.35);
+  color: #D0103A;
+}
+
+html.fc-light .fc-btn {
+  background: rgba(0, 128, 110, 0.08);
+  border-color: rgba(0, 128, 110, 0.4);
+  color: #00806E;
+}
+html.fc-light .fc-btn:hover { background: rgba(0, 128, 110, 0.14); }
+html.fc-light .fc-btn-quiet {
+  background: #FFFFFF;
+  border-color: #CFD9DE;
+  color: #0F1419;
+}
+html.fc-light .fc-btn-quiet:hover { background: #F7F9F9; }
+
+html.fc-light .fc-link,
+html.fc-light .fc-picker-new,
+html.fc-light .fc-result-head,
+html.fc-light .fc-check-head,
+html.fc-light .fc-checks-chip.fc-checks-done { color: #00806E; }
+html.fc-light .fc-spinner {
+  border-color: rgba(0, 128, 110, 0.2);
+  border-top-color: #00806E;
+}
+html.fc-light .fc-action-error,
+html.fc-light .fc-error,
+html.fc-light .fc-dash-reset { color: #D0103A; }
+
+html.fc-light .fc-picker {
+  background: #FFFFFF;
+  border-color: #CFD9DE;
+  box-shadow: 0 2px 10px rgba(15, 20, 25, 0.06);
+}
+html.fc-light .fc-picker-search {
+  background: #F7F9F9;
+  border-color: #CFD9DE;
+  color: #0F1419;
+}
+html.fc-light .fc-picker-search:focus {
+  outline: none;
+  border-color: #00806E;
+  background: #FFFFFF;
+}
+html.fc-light .fc-picker-row:hover { background: rgba(0, 128, 110, 0.08); }
+html.fc-light .fc-picker-chosen {
+  background: rgba(0, 128, 110, 0.12);
+  color: #00806E;
+}
+
+html.fc-light .fc-result {
+  background: rgba(0, 128, 110, 0.05);
+  border-color: rgba(0, 128, 110, 0.25);
+}
+
+html.fc-light .fc-check-toast {
+  background: #FFFFFF;
+  border-color: rgba(0, 128, 110, 0.35);
+  box-shadow: 0 8px 28px rgba(15, 20, 25, 0.16);
+  color: #0F1419;
+}
+html.fc-light .fc-check-summary { color: #536471; }
+
+html.fc-light .fc-session-pill,
+html.fc-light .fc-session-dashboard {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: #E1E8ED;
+  box-shadow: 0 6px 24px rgba(15, 20, 25, 0.14);
+}
+html.fc-light .fc-session-pill:hover {
+  background: #FFFFFF;
+  border-color: #CFD9DE;
+}
+html.fc-light .fc-dash-header,
+html.fc-light .fc-dash-check { border-color: #EFF3F4; }
+html.fc-light .fc-gauge-arc { box-shadow: inset 0 0 0 1px #E1E8ED; }
