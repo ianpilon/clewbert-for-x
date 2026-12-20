@@ -102,13 +102,13 @@ class FeedCheckTweetWidget {
 
     }
 
-    // Canvas actions: Work with this (your prompt, Fact-check, saved prompts, a board, send or just save)
+    // Canvas actions: Interact with this content (your prompt, Fact-check, saved prompts, a board, send or just save)
     if (this.send) {
       const actions = document.createElement('div');
       actions.className = 'fc-actions';
       const work = document.createElement('button');
       work.className = 'fc-btn';
-      work.textContent = 'Work with this';
+      work.textContent = 'Interact with this content';
       work.addEventListener('click', (e) => { e.stopPropagation(); this._openComposer(); });
       actions.appendChild(work);
       this._status = document.createElement('span');
@@ -202,7 +202,7 @@ class FeedCheckTweetWidget {
     });
   }
 
-  // ── Work with this: tell the canvas what to do with the post ──
+  // ── Interact with this content: tell the canvas what to do with the post ──
 
   _openComposer() {
     const slot = this._pickerSlot;

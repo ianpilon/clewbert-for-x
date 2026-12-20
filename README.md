@@ -37,11 +37,11 @@ Open a panel for the rest, read only when a post earns it:
 - **Remix**: one concrete way to use the post in that board's work.
 - **Post idea**, **Lead** and **Market signal**, when the post is one: an angle for a post of your own, a person with the problem you solve, or news about competitors, customers, prices or rules in your market. Each has **Add to *board***.
 - **Claim** and **What would prove it**: the one claim in the post someone could check, and what evidence would settle it.
-- **Work with this**: see below.
+- **Interact with this content**: see below.
 
-## Work with this
+## Interact with this content
 
-![The Work with this panel: a prompt box, quick buttons, and a board list with a new temporary board picked](docs/screenshots/work-with-this.png)
+![The Interact with this content panel: a prompt box, quick buttons, and a board list with a new temporary board picked](docs/screenshots/work-with-this.png)
 
 One button on every post opens a small panel:
 
@@ -81,7 +81,7 @@ The canvas gets your request word for word, with the post, its author, its link 
 |---|---|---|
 | Signal, Promo, the verdict and the claim | **Claude Haiku 5.5**, with your own Claude key (Claude mode); or fixed word lists on your computer (keyword mode, free and offline) | In Claude mode: the post text, the author's name and handle, and up to two of its pictures, sent to Anthropic. In keyword mode: nothing. |
 | Fit, remix, post ideas, leads, signals | **Your Clewbert**, on the model on your own machine when it has one there, else the model you picked for its voice in Settings | Only the post, sent to your own Clewbert. With a local model, your boards never leave your machine. |
-| Work with this | **Your Clewbert**, as an agent task | The post and your request, sent to your own Clewbert. |
+| Interact with this content | **Your Clewbert**, as an agent task | The post and your request, sent to your own Clewbert. |
 
 Only posts you stop on for a moment are matched against your boards; posts you scroll straight past are not sent. Single posts are short and noisy, so every score is a quick read, not a verdict on the person: that is why doubtful bars are faint, and why the account record needs 5 posts before it shows.
 
@@ -94,7 +94,7 @@ What it leaves alone:
 ## What it needs
 
 - **Chrome**, and an X account.
-- **[Clewbert](https://github.com/ianpilon/clewbert)**, running on your machine or a server, for board matching, Work with this and temporary boards. Clewbert has what the extension needs built in: board matching (`api/feed/match`) and the Temporary space (`api/feed/temp`). For board matching to stay on your machine, give Clewbert a local model (Settings, or `CANVAS_MODEL_URL`).
+- **[Clewbert](https://github.com/ianpilon/clewbert)**, running on your machine or a server, for board matching, Interact with this content and temporary boards. Clewbert has what the extension needs built in: board matching (`api/feed/match`) and the Temporary space (`api/feed/temp`). For board matching to stay on your machine, give Clewbert a local model (Settings, or `CANVAS_MODEL_URL`).
 - **A Claude key** for the bars and verdicts in Claude mode (optional: without one, the extension uses keyword mode). It costs a small amount per post, billed to your key.
 - **A Cloudflare service token**, only if your Clewbert sits behind Cloudflare Access: create one in Zero Trust > Access > Service auth, add a policy with the action **Service Auth** that includes it on that Access application, and paste its Client ID and Client Secret into **Your Clewbert**. Anyone with that token can read and change every board, so treat it like a password.
 
@@ -125,7 +125,7 @@ extension/
   manifest.json                 Chrome extension manifest (Manifest V3)
   background/service-worker.js  Judging (Claude or keywords), canvas calls, job tracking, the weekly history
   content/content.js            Finds posts on X, skips ads, replies and your own posts, shows finished jobs
-  content/tweet-widget.js       The panel under each post: bars, fits, Work with this, results
+  content/tweet-widget.js       The panel under each post: bars, fits, Interact with this content, results
   content/session-widget.js     The corner meter and its list of jobs
   content/content.css           Styles
   popup/                        The Clewbert for X menu
